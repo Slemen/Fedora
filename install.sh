@@ -4,7 +4,7 @@ set -euo pipefail
 # ==============================================================================
 # ИНТЕРАКТИВНОЕ МЕНЮ УСТАНОВКИ И НАСТРОЙКИ FEDORA KDE (ACER NITRO V15-51)
 # ВНИМАНИЕ: Скрипт создан автором под собственные нужды и конкретное железо
-# (Acer Nitro V15-51). Автор не несёт ответственности за последствия их использования.
+# (Acer Nitro V15-51). Автор не несёт ответственности за последствия его использования.
 # ==============================================================================
 
 GREEN='\033[0;32m'
@@ -41,12 +41,12 @@ run_step() {
 while true; do
     clear
     S1="[ ]"
-    if rpm -q akmod-nvidia >/dev/null 2>&1 && [[ -f /etc/sysctl.d/99-cachyos-tweaks.conf ]]; then
+    if rpm -q akmod-nvidia >/dev/null 2>&1 && [[ -f /etc/sysctl.d/99-nitro-tweaks.conf ]]; then
         S1="${GREEN}[✓]${NC}"
     fi
 
     S2="[ ]"
-    if [[ -x /usr/local/bin/nvgame ]] && command -v fish >/dev/null 2>&1 && systemctl is-enabled --quiet earlyoom.service 2>/dev/null; then
+    if [[ -x /usr/local/bin/nvgame ]] && command -v fish >/dev/null 2>&1 && command -v gamemoderun >/dev/null 2>&1; then
         S2="${GREEN}[✓]${NC}"
     fi
 
@@ -56,12 +56,12 @@ while true; do
     fi
 
     echo -e "${CYAN}======================================================================${NC}"
-    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v57)       ${NC}"
+    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v58)       ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
-    echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Timeshift, NVIDIA, sysctl, Wi-Fi, SSD"
+    echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Timeshift, NVIDIA, sysctl, Wi-Fi, journald"
     echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, nvgame, PipeWire и Fish"
     echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Установка Div Acer Manager Max (DAMX — кулеры и батарея)"
-    echo -e "  ${GREEN}4)${NC}     Этап 4: Полная диагностика и проверка системы (20 пунктов)"
+    echo -e "  ${GREEN}4)${NC}     Этап 4: Диагностика и проверка системы (15 пунктов)"
     echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук (обязательно после Этапа 1 и Этапа 2)"
     echo -e "  ${RED}0)${NC}     Выход"
     echo -e "${CYAN}======================================================================${NC}"

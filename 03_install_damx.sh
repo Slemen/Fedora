@@ -61,7 +61,7 @@ echo -e "${CYAN}================================================================
 
 STEP="установка сборочных зависимостей DKMS"
 echo -e "\n${YELLOW}[1/3] Установка зависимостей для сборки модуля ядра linuwu_sense (${RUNNING_KERNEL})...${NC}"
-sudo dnf install -y dkms "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make git tar xz
+sudo dnf install -y dkms "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
 
 STEP="поиск локального архива DAMX"
 echo -e "\n${YELLOW}[2/3] Поиск архива DAMX-*.tar.xz в папке Документы...${NC}"

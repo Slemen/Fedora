@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, RPM FUSION, TIMESHIFT, NVIDIA, SYSCTL, WI-FI И SSD
+# ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, RPM FUSION, TIMESHIFT, NVIDIA, SYSCTL, WI-FI И ЖУРНАЛ
 # ВНИМАНИЕ: Скрипт создан автором под собственные нужды и конкретное железо
 # (Acer Nitro V15-51). Автор не несёт ответственности за последствия его использования.
 # ==============================================================================
@@ -44,14 +44,14 @@ sudo -v
 SUDO_PID=$!
 
 echo -e "${CYAN}======================================================================${NC}"
-echo -e "${CYAN}  ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, NVIDIA, SSD И ТВИКИ (ACER NITRO V15-51)  ${NC}"
+echo -e "${CYAN}  ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, NVIDIA, ТВИКИ И ЖУРНАЛ (ACER NITRO V15-51) ${NC}"
 echo -e "${CYAN}======================================================================${NC}"
 
-STEP="оптимизация DNF5"
-echo -e "\n${YELLOW}[1/8] Ускорение пакетного менеджера DNF5...${NC}"
+STEP="настройка DNF5"
+echo -e "\n${YELLOW}[1/8] Настройка пакетного менеджера DNF5 (defaultyes, IPv4)...${NC}"
 DNF_CONF="/etc/dnf/dnf.conf"
 sudo touch "$DNF_CONF"
-for param in "max_parallel_downloads=10" "fastestmirror=True" "defaultyes=True" "timeout=30" "ip_resolve=4"; do
+for param in "defaultyes=True" "ip_resolve=4"; do
     key="${param%%=*}"
     if grep -qE "^${key}=" "$DNF_CONF"; then
         sudo sed -i "s|^${key}=.*|${param}|" "$DNF_CONF"
@@ -75,7 +75,7 @@ sudo dnf install -y timeshift
 
 STEP="установка графического стека NVIDIA, Vulkan и Intel Media Driver"
 echo -e "\n${YELLOW}[4/8] Установка драйвера NVIDIA, CUDA, Vulkan и intel-media-driver...${NC}"
-sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader vulkan-tools intel-media-driver intel-media-driver.i686
+sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader vulkan-tools intel-media-driver
 sudo systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service
 
 STEP="применение ядерных твиков sysctl, CAKE + BBR и отключение энергосбережения Wi-Fi"
@@ -87,23 +87,17 @@ EOF
 sudo modprobe tcp_bbr
 sudo modprobe sch_cake
 
-sudo tee /etc/sysctl.d/99-cachyos-tweaks.conf > /dev/null << 'EOF'
-# Память, работа со свопом/ZRAM и защита от фоновых микрофризов (CachyOS / SteamOS)
+sudo rm -f /etc/sysctl.d/99-cachyos-tweaks.conf
+sudo tee /etc/sysctl.d/99-nitro-tweaks.conf > /dev/null << 'EOF'
+# Оптимизация работы со сжатой памятью ZRAM и кэшем ФС
 vm.swappiness = 180
 vm.vfs_cache_pressure = 50
-vm.dirty_bytes = 268435456
-vm.dirty_background_bytes = 67108864
-vm.dirty_writeback_centisecs = 1500
-vm.page-cluster = 0
-vm.max_map_count = 2147483642
 vm.compaction_proactiveness = 0
-fs.file-max = 2097152
 
-# Игровая отзывчивость CPU (CachyOS)
+# Снижение накладных расходов CPU
 kernel.nmi_watchdog = 0
-kernel.split_lock_mitigate = 0
 
-# Сетевой стек CAKE + BBR для минимального джиттера в играх (Nobara)
+# Сетевой стек CAKE + BBR для минимального джиттера в онлайн-играх
 net.core.default_qdisc = cake
 net.ipv4.tcp_congestion_control = bbr
 net.core.rmem_max = 16777216
@@ -112,7 +106,7 @@ net.core.netdev_max_backlog = 16384
 EOF
 sudo sysctl --system
 
-# Отключение энергосбережения Wi-Fi для стабильного пинга в онлайн-играх
+# Отключение энергосбережения Wi-Fi для стабильного пинга
 sudo mkdir -p /etc/NetworkManager/conf.d
 sudo tee /etc/NetworkManager/conf.d/wifi-powersave-off.conf > /dev/null << 'EOF'
 [connection]
@@ -121,7 +115,7 @@ EOF
 sudo systemctl restart NetworkManager
 
 STEP="применение игровых правил udev (ntsync и планировщик I/O NVMe)"
-echo -e "\n${YELLOW}[6/8] Применение правил udev для ntsync и I/O NVMe (CachyOS)...${NC}"
+echo -e "\n${YELLOW}[6/8] Применение правил udev для ntsync и I/O NVMe...${NC}"
 sudo tee /etc/udev/rules.d/99-gaming-optimizations.rules > /dev/null << 'EOF'
 # Доступ пользователя к драйверу синхронизации ntsync для Wine/Proton
 KERNEL=="ntsync", MODE="0660", TAG+="uaccess"
@@ -131,45 +125,8 @@ ACTION=="add|change", KERNEL=="nvme[0-9]*", ATTR{queue/scheduler}="none"
 EOF
 sudo udevadm control --reload-rules && sudo udevadm trigger
 
-STEP="оптимизация SSD (noatime для Btrfs и лимит логов journald)"
-echo -e "\n${YELLOW}[7/8] Оптимизация SSD (noatime в fstab и лимит journald 150 МБ)...${NC}"
-sudo cp -n /etc/fstab /etc/fstab.bak
-
-# Добавляем noatime в 4-е поле (опции монтирования) для каждой строки btrfs, где его ещё нет
-sudo python3 - << 'PYEOF'
-from pathlib import Path
-
-fstab_path = Path("/etc/fstab")
-lines = fstab_path.read_text(encoding="utf-8").splitlines(keepends=True)
-changed = False
-out = []
-
-for line in lines:
-    stripped = line.strip()
-    if not stripped or stripped.startswith("#"):
-        out.append(line)
-        continue
-    parts = line.split()
-    if len(parts) >= 4 and parts[2] == "btrfs":
-        opts = [o for o in parts[3].split(",") if o]
-        if "noatime" not in opts:
-            opts.append("noatime")
-            parts[3] = ",".join(opts)
-            line = "\t".join(parts) + ("\n" if line.endswith("\n") else "")
-            changed = True
-    out.append(line)
-
-if changed:
-    fstab_path.write_text("".join(out), encoding="utf-8")
-PYEOF
-
-sudo systemctl daemon-reload
-for mp in / /home; do
-    if findmnt -no TARGET "$mp" >/dev/null 2>&1; then
-        sudo mount -o remount "$mp"
-    fi
-done
-
+STEP="ограничение размера логов journald"
+echo -e "\n${YELLOW}[7/8] Ограничение размера системных логов journald (150 МБ)...${NC}"
 sudo mkdir -p /etc/systemd/journald.conf.d
 sudo tee /etc/systemd/journald.conf.d/99-size-limit.conf > /dev/null << 'EOF'
 [Journal]

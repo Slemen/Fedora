@@ -54,18 +54,15 @@ if rpm -q ffmpeg-free >/dev/null 2>&1; then
 else
     sudo dnf install -y ffmpeg
 fi
-sudo dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly libva-nvidia-driver libva-utils vdpauinfo glx-utils
+sudo dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly libva-nvidia-driver libva-utils glx-utils
 
-STEP="установка Steam, GameMode, планировщиков и словарей"
-echo -e "\n${YELLOW}[2/6] Установка Steam, GameMode, system76-scheduler, earlyoom и словарей...${NC}"
-sudo dnf copr enable -y eliasofwaffle/system76-scheduler
-sudo dnf install -y steam gamemode system76-scheduler earlyoom fish nano-default-editor unzip kate aspell aspell-en aspell-ru hunspell hunspell-en hunspell-ru android-tools
+STEP="установка Steam, GameMode, утилит и словарей"
+echo -e "\n${YELLOW}[2/6] Установка Steam, GameMode, Fish, Kate и словарей Hunspell...${NC}"
+sudo dnf install -y steam gamemode fish nano-default-editor unzip kate hunspell hunspell-en hunspell-ru
 sudo usermod -aG gamemode "$USER"
 
-STEP="включение системных служб оптимизации"
-echo -e "\n${YELLOW}[3/6] Активация system76-scheduler, earlyoom и btrfs-scrub@.timer (если доступен)...${NC}"
-sudo systemctl enable --now com.system76.Scheduler.service
-sudo systemctl enable --now earlyoom.service
+STEP="включение таймера обслуживания Btrfs"
+echo -e "\n${YELLOW}[3/6] Проверка и активация btrfs-scrub@.timer (если доступен)...${NC}"
 if systemctl list-unit-files "btrfs-scrub@.timer" >/dev/null 2>&1; then
     ROOT_DEV=$(findmnt -n -o SOURCE / | sed 's/\[.*\]//')
     if [[ -n "$ROOT_DEV" ]]; then
@@ -88,7 +85,6 @@ EOF
 cat << 'EOF' > "$HOME/.config/environment.d/wayland-nvidia.conf"
 ELECTRON_OZONE_PLATFORM_HINT=auto
 MOZ_ENABLE_WAYLAND=1
-NVD_BACKEND=direct
 EOF
 
 if command -v balooctl6 >/dev/null 2>&1; then
@@ -110,12 +106,8 @@ export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/nvidia/GLCache"
 export DXVK_STATE_CACHE=1
 export DXVK_STATE_CACHE_PATH="$HOME/.cache/nvidia"
 
-# Оптимизация потоков OpenGL/DXVK и буфера звука
+# Оптимизация потоков OpenGL
 export __GL_THREADED_OPTIMIZATIONS=1
-export PULSE_LATENCY_MSEC=60
-
-# Отключение лишних фоновых слоёв Vulkan
-export VK_LOADER_LAYERS_DISABLE="~implicit~"
 
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" "$DXVK_STATE_CACHE_PATH"
 exec gamemoderun "$@"
@@ -145,7 +137,7 @@ if fc-list : family | grep -qi "JetBrainsMono Nerd Font"; then
     FONT_NAME="JetBrainsMono Nerd Font"
 fi
 
-mkdir -p "$HOME/.config/fish/functions" "$HOME/.local/share/konsole"
+mkdir -p "$HOME/.config/fish" "$HOME/.local/share/konsole"
 
 cat << 'EOF' > "$HOME/.config/starship.toml"
 add_newline = false
@@ -306,9 +298,6 @@ Parent=FALLBACK/
 EOF
 
 kwriteconfig6 --file "$HOME/.config/konsolerc" --group "Desktop Entry" --key "DefaultProfile" "Fish.profile" || true
-if ! grep -q "DefaultProfile=Fish.profile" "$HOME/.config/konsolerc" 2>/dev/null; then
-    printf "\n[Desktop Entry]\nDefaultProfile=Fish.profile\n" >> "$HOME/.config/konsolerc"
-fi
 
 cat << 'EOF' > "$HOME/.nanorc"
 set historylog

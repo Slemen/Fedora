@@ -1,16 +1,11 @@
-# Автоустановка и настройка Fedora KDE для Acer Nitro V15-51 (v57)
+# Чек-лист установки и настройки Fedora KDE (версия v58)
 
-> **ВНИМАНИЕ:** Скрипты созданы автором под собственные нужды и конкретное железо (**Acer Nitro V15-51**). Автор не несёт ответственности за последствия их использования на других конфигурациях.
+**Оборудование:** Acer Nitro V15-51  
+*Внимание: скрипты созданы автором под собственные нужды и конкретное железо. Автор не несёт ответственности за последствия их использования.*
 
-## Быстрый запуск на чистой системе Fedora KDE
+---
 
-Откройте терминал (**Konsole**) и выполните короткую команду (работает в `bash` и `fish`):
-
-```bash
-curl -fsSL https://slemen.github.io/Fedora/go -o /tmp/go && bash /tmp/go
-```
-
-**Резервная прямая команда с GitHub:**
+## Быстрый запуск на чистой системе
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
@@ -18,21 +13,48 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
 
 ---
 
-## Состав этапов установки
+## Этап 1: Базовая настройка, NVIDIA, Wi-Fi, udev и journald (`01_base_and_nvidia.sh`)
 
-1. **`01_base_and_nvidia.sh` (Этап 1):**
-   * Ускорение DNF5 (`max_parallel_downloads=10`, `fastestmirror=True`, `defaultyes=True`, `timeout=30`, `ip_resolve=4`).
-   * Подключение **RPM Fusion** (Free & Nonfree) и обновление системы.
-   * Установка **Timeshift** для управления снимками Btrfs.
-   * Установка графического стека: драйвер **NVIDIA**, CUDA, Vulkan, **`intel-media-driver`** (аппаратное ускорение медиа на iGPU) и службы сохранения видеопамяти при выходе из сна (`nvidia-suspend`, `nvidia-hibernate`, `nvidia-resume`).
-   * Ядерные твики `sysctl` (сетевой стек **CAKE + BBR**, `kernel.split_lock_mitigate = 0`, `vm.compaction_proactiveness = 0`, `vm.max_map_count` и параметры работы со свопом/ZRAM), отключение энергосбережения **Wi-Fi** (`wifi.powersave = 2` для стабильного пинга в играх), правила `udev` (`ntsync` и планировщик I/O `none` для NVMe), оптимизация SSD (**`noatime`** для всех разделов Btrfs в `/etc/fstab` + лимит логов `journald` 150 МБ) и надёжная блокировка таймера `iTCO_wdt`.
-2. **`02_software_and_env.sh` (Этап 2):**
-   * Полные мультимедиа-кодеки (`ffmpeg`, `gstreamer1-plugins-bad-freeworld`, `gstreamer1-plugins-ugly`, `libva-nvidia-driver`) и утилиты диагностики графики (`libva-utils`, `vdpauinfo`, `glx-utils`).
-   * Чистый **Steam**, **GameMode** (с добавлением пользователя в группу `gamemode`), службы `system76-scheduler`, `earlyoom`, шаблонный таймер `btrfs-scrub@` (при наличии в системе), словари проверки орфографии (`aspell` и `hunspell` RU/EN).
-   * Исключение каталога `~/.local/share/Steam` из индексатора файлов KDE **Baloo** с перезапуском индексатора.
-   * Буфер звука PipeWire (`min-quantum = 1024`), переменные Wayland (`NVD_BACKEND=direct`) и расширенный враппер **`nvgame`** (дискретная NVIDIA + `gamemoderun` + кэш шейдеров NVIDIA и DXVK на **10 ГБ** без автоочистки + отключение неявных слоёв Vulkan).
-   * Оболочка **Fish** (алиасы `upd`, `clean`, `gpuinfo` и русский индикатор времени выполнения команд в минутах и секундах **слева** перед промптом), промпт **Starship**, установка шрифта **JetBrainsMono Nerd Font** (10pt), тема Konsole **Newbl1nk** и конфиг **Nano**.
-3. **`03_install_damx.sh` (Этап 3):**
-   * Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка `kernel-devel-$(uname -r)` и компиляция драйвера `linuwu_sense` (с патчем `strscpy` для свежих ядер) + **Div Acer Manager Max (DAMX)** из локального архива в `~/Документы` (с резервным поиском в `~/Документы/damx-archives`). После установки архив перемещается в `~/Документы/damx-archives` для последующей пересборки при обновлении ядра. Привязка кнопки Nitro настраивается вручную в *Параметры системы KDE → Клавиатура → Комбинации клавиш*.
-4. **`04_verify_setup.sh` (Этап 4):**
-   * Автоматическая диагностика всех **20 пунктов** конфигурации (включая проверку загруженного модуля `linuwu_sense` и шрифта `JetBrainsMono Nerd Font`).
+- [ ] **1.1.** Настройка пакетного менеджера DNF5 (`/etc/dnf/dnf.conf`): `defaultyes=True`, `ip_resolve=4`.
+- [ ] **1.2.** Подключение репозиториев RPM Fusion (Free и Nonfree) и `fedora-cisco-openh264`.
+- [ ] **1.3.** Полное обновление системы и установка Timeshift (для снимков Btrfs).
+- [ ] **1.4.** Установка графического стека (`akmod-nvidia`, CUDA, Vulkan, `intel-media-driver`) и активация служб сна NVIDIA (`nvidia-suspend`, `nvidia-hibernate`, `nvidia-resume`).
+- [ ] **1.5.** Ядерные и сетевые твики `sysctl` (`/etc/sysctl.d/99-nitro-tweaks.conf`) и Wi-Fi:
+  - Сетевой планировщик `CAKE` + `BBR` (`net.core.default_qdisc = cake`, `net.ipv4.tcp_congestion_control = bbr`)
+  - Отключение энергосбережения Wi-Fi (`/etc/NetworkManager/conf.d/wifi-powersave-off.conf`)
+  - Оптимизация ZRAM и CPU: `vm.swappiness = 180`, `vm.vfs_cache_pressure = 50`, `vm.compaction_proactiveness = 0`, `kernel.nmi_watchdog = 0`
+- [ ] **1.6.** Правила `udev` (`/etc/udev/rules.d/99-gaming-optimizations.rules`):
+  - Доступ пользователя к драйверу синхронизации `ntsync` для Wine/Proton
+  - Планировщик ввода-вывода `none` для NVMe SSD
+- [ ] **1.7.** Ограничение размера логов `systemd-journald` до 150 МБ.
+- [ ] **1.8.** Надёжная блокировка аппаратного таймера `iTCO_wdt` (`modprobe.d` + `grubby`).
+- [ ] **1.9.** **Обязательная перезагрузка** (пункт 5 в меню) и первый снимок в Timeshift (подраздел `@home` в резервную копию не включать).
+
+---
+
+## Этап 2: Кодеки, Steam, GameMode, nvgame и терминал (`02_software_and_env.sh`)
+
+- [ ] **2.1.** Замена `ffmpeg-free` на полный `ffmpeg`, установка кодеков GStreamer, драйвера `libva-nvidia-driver` и утилит проверки (`libva-utils`, `glx-utils`).
+- [ ] **2.2.** Установка чистого Steam, GameMode (с добавлением пользователя в группу `gamemode`), словарей орфографии (`hunspell` RU/EN) и базовых утилит (`fish`, `kate`, `unzip`).
+- [ ] **2.3.** Включение таймера обслуживания `btrfs-scrub@` (если поддерживается установленным пакетом).
+- [ ] **2.4.** Настройка звука PipeWire (`min-quantum = 1024`), Wayland и исключение каталога `~/.local/share/Steam` из индексатора файлов KDE Baloo.
+- [ ] **2.5.** Создание враппера `/usr/local/bin/nvgame`:
+  - Дискретная карта NVIDIA + `gamemoderun` + `__GL_THREADED_OPTIMIZATIONS=1`
+  - Кэш шейдеров NVIDIA (10 ГБ) и `DXVK_STATE_CACHE=1` без автоочистки
+  - *Параметры запуска игры в Steam:* `nvgame %command%`
+- [ ] **2.6.** Установка Starship, автоустановка JetBrainsMono Nerd Font (10pt) и настройка Fish (алиасы `upd`, `clean`, `gpuinfo`; индикатор времени выполнения команд в минутах и секундах слева перед промптом), Konsole (профиль `Fish` + схема `Newbl1nk`) и Nano.
+- [ ] **2.7.** **Обязательная перезагрузка** перед Этапом 3.
+
+---
+
+## Этап 3: Управление ноутбуком Acer Nitro V15-51 (`03_install_damx.sh`)
+
+- [ ] **3.1.** Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка `kernel-devel-$(uname -r)` и компиляция `linuwu_sense` (с патчем `strncpy` -> `strscpy` для совместимости со свежими ядрами).
+- [ ] **3.2.** Поиск локального архива `DAMX-*.tar.xz` в `~/Документы` (или резервно в `~/Документы/damx-archives`), установка и перенос архива в `~/Документы/damx-archives` для последующей пересборки при обновлении ядра.
+- [ ] **3.3.** Ручная привязка кнопки Nitro на команду `DAMX` в настройках KDE Plasma.
+
+---
+
+## Этап 4: Финальная диагностика (`04_verify_setup.sh`)
+
+- [ ] **4.1.** Проверка всех 15 актуальных пунктов конфигурации (ожидаемый результат: `УСПЕШНО: 15 | ОШИБОК: 0`).
