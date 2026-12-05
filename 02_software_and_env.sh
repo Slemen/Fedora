@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# ЭТАП 2: МУЛЬТИМЕДИА, STEAM, GAMEMODE, NVGAME, PIPEWIRE И ТЕРМИНАЛ
+# ЭТАП 2: МУЛЬТИМЕДИА, STEAM, GAMEMODE, NVGAME, УТИЛИТЫ И ТЕРМИНАЛ
 # ВНИМАНИЕ: Скрипт создан автором под собственные нужды и конкретное железо
 # (Acer Nitro V15-51). Автор не несёт ответственности за последствия его использования.
 # ==============================================================================
@@ -17,9 +17,12 @@ STEP="подготовка"
 FINISHED=0
 SUDO_PID=""
 PARENT_PID=$$
+TMP_TAR=""
+TMP_ZIP=""
 
 on_exit() {
     local rc=$?
+    rm -f "$TMP_TAR" "$TMP_ZIP"
     if [[ -n "$SUDO_PID" ]]; then
         kill "$SUDO_PID" 2>/dev/null || true
     fi
@@ -29,10 +32,25 @@ on_exit() {
 }
 trap on_exit EXIT
 
-if [[ $EUID -eq 0 ]]; then
-    echo -e "${RED}Ошибка: не запускайте скрипт от имени root (без sudo).${NC}" >&2
+TARGET_USER="${SUDO_USER:-$USER}"
+if [[ "$TARGET_USER" == "root" ]]; then
+    echo -e "${RED}Ошибка: не запускайте скрипт из чистого root-сеанса (используйте обычного пользователя).${NC}" >&2
     exit 1
 fi
+
+USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+if [[ -z "$USER_HOME" || ! -d "$USER_HOME" ]]; then
+    echo -e "${RED}Ошибка: не удалось определить домашний каталог пользователя ${TARGET_USER}.${NC}" >&2
+    exit 1
+fi
+
+run_as_user() {
+    if [[ $EUID -eq 0 ]]; then
+        sudo -u "$TARGET_USER" "$@"
+    else
+        "$@"
+    fi
+}
 
 if pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; then
     echo -e "${RED}Ошибка: пакетный менеджер DNF сейчас занят другим процессом. Дождитесь завершения и повторите.${NC}" >&2
@@ -47,49 +65,38 @@ echo -e "${CYAN}================================================================
 echo -e "${CYAN}  ЭТАП 2: КОДЕКИ, STEAM, GAMEMODE, NVGAME И ТЕРМИНАЛ (NITRO V15-51)   ${NC}"
 echo -e "${CYAN}======================================================================${NC}"
 
-STEP="установка мультимедиа-кодеков и утилит видео"
-echo -e "\n${YELLOW}[1/6] Установка полных кодеков FFmpeg, GStreamer и утилит VA-API/GLX...${NC}"
+STEP="установка мультимедиа-кодеков и драйвера VA-API"
+echo -e "\n${YELLOW}[1/5] Установка полных кодеков FFmpeg, GStreamer и libva-nvidia-driver...${NC}"
 if rpm -q ffmpeg-free >/dev/null 2>&1; then
     sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing
 else
     sudo dnf install -y ffmpeg
 fi
-sudo dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly libva-nvidia-driver libva-utils glx-utils
+sudo dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly libva-nvidia-driver
 
-STEP="установка Steam, GameMode, утилит и словарей"
-echo -e "\n${YELLOW}[2/6] Установка Steam, GameMode, Fish, Kate и словарей Hunspell...${NC}"
-sudo dnf install -y steam gamemode fish nano-default-editor unzip kate hunspell hunspell-en hunspell-ru
-sudo usermod -aG gamemode "$USER"
-
-STEP="включение таймера обслуживания Btrfs"
-echo -e "\n${YELLOW}[3/6] Проверка и активация btrfs-scrub@.timer (если доступен)...${NC}"
-if systemctl list-unit-files "btrfs-scrub@.timer" >/dev/null 2>&1; then
-    ROOT_DEV=$(findmnt -n -o SOURCE / | sed 's/\[.*\]//')
-    if [[ -n "$ROOT_DEV" ]]; then
-        UNIT_ESC=$(systemd-escape -p "$ROOT_DEV")
-        sudo systemctl enable "btrfs-scrub@${UNIT_ESC}.timer"
-    fi
-fi
+STEP="установка Steam, GameMode, утилит и словаря"
+echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, Fish, Git, Kate, ADB и Hunspell-RU...${NC}"
+sudo dnf install -y steam gamemode fish nano-default-editor unzip git kate android-tools hunspell-ru
+sudo usermod -aG gamemode "$TARGET_USER"
 
 STEP="настройка звука PipeWire, Wayland и враппера nvgame"
-echo -e "\n${YELLOW}[4/6] Настройка PipeWire, Wayland, исключения Steam в Baloo и nvgame...${NC}"
-mkdir -p "$HOME/.config/pipewire/pipewire.conf.d" "$HOME/.config/environment.d" "$HOME/.local/share/Steam" "$HOME/.cache/nvidia/GLCache"
+echo -e "\n${YELLOW}[3/5] Настройка PipeWire, Wayland, исключения Steam в Baloo и nvgame...${NC}"
+run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.config/environment.d" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache"
 
-cat << 'EOF' > "$HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf"
+run_as_user tee "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" > /dev/null << 'EOF'
 context.properties = {
     default.clock.rate = 48000
     default.clock.min-quantum = 1024
 }
 EOF
 
-cat << 'EOF' > "$HOME/.config/environment.d/wayland-nvidia.conf"
+run_as_user tee "$USER_HOME/.config/environment.d/wayland-nvidia.conf" > /dev/null << 'EOF'
 ELECTRON_OZONE_PLATFORM_HINT=auto
-MOZ_ENABLE_WAYLAND=1
 EOF
 
 if command -v balooctl6 >/dev/null 2>&1; then
-    balooctl6 config add excludeFolders "$HOME/.local/share/Steam" || true
-    balooctl6 restart || true
+    run_as_user balooctl6 config add excludeFolders "$USER_HOME/.local/share/Steam" || true
+    run_as_user balooctl6 restart || true
 fi
 
 sudo tee /usr/local/bin/nvgame > /dev/null << 'EOF'
@@ -106,40 +113,49 @@ export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/nvidia/GLCache"
 export DXVK_STATE_CACHE=1
 export DXVK_STATE_CACHE_PATH="$HOME/.cache/nvidia"
 
-# Оптимизация потоков OpenGL
-export __GL_THREADED_OPTIMIZATIONS=1
-
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" "$DXVK_STATE_CACHE_PATH"
 exec gamemoderun "$@"
 EOF
 sudo chmod +x /usr/local/bin/nvgame
 
 STEP="установка Starship, шрифта JetBrainsMono Nerd Font и настройка Fish / Konsole / Nano"
-echo -e "\n${YELLOW}[5/6] Установка Starship, JetBrainsMono Nerd Font и настройка Fish + Konsole...${NC}"
+echo -e "\n${YELLOW}[4/5] Установка Starship, JetBrainsMono Nerd Font и настройка Fish + Konsole...${NC}"
 if ! command -v starship >/dev/null 2>&1; then
-    sudo dnf copr enable -y atim/starship
-    sudo dnf install -y starship
+    echo ">>> Установка Starship из релизов GitHub..."
+    TMP_TAR="$(mktemp --suffix=.tar.gz)"
+    curl -fsSL --retry 3 "https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP_TAR"
+    tar -tzf "$TMP_TAR" >/dev/null
+    sudo tar -xzf "$TMP_TAR" -C /usr/local/bin starship
+    sudo chmod +x /usr/local/bin/starship
+    rm -f "$TMP_TAR"
+    TMP_TAR=""
 fi
 
-sudo dnf install -y jetbrains-mono-fonts-all
-mkdir -p "$HOME/.local/share/fonts/JetBrainsMonoNerd"
-if ! fc-list : family | grep -qi "JetBrainsMono Nerd Font"; then
-    curl -fsSL --retry 3 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o /tmp/JetBrainsMonoNerd.zip
-    if [[ -f /tmp/JetBrainsMonoNerd.zip ]]; then
-        unzip -oq /tmp/JetBrainsMonoNerd.zip -d "$HOME/.local/share/fonts/JetBrainsMonoNerd" "*.ttf"
-        rm -f /tmp/JetBrainsMonoNerd.zip
-    fi
+echo ">>> Установка JetBrainsMono Nerd Font из релизов GitHub..."
+FONT_DIR="$USER_HOME/.local/share/fonts/JetBrainsMonoNerd"
+run_as_user mkdir -p "$FONT_DIR"
+
+if ! run_as_user fc-list : family | grep -qE "^JetBrainsMono Nerd Font(,|\$)"; then
+    TMP_ZIP="$(mktemp --suffix=.zip)"
+    curl -fsSL --retry 3 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o "$TMP_ZIP"
+    unzip -t "$TMP_ZIP" >/dev/null
+    run_as_user unzip -qo "$TMP_ZIP" -d "$FONT_DIR" "*.ttf"
+    rm -f "$TMP_ZIP"
+    TMP_ZIP=""
+    run_as_user fc-cache -f >/dev/null 2>&1
+    echo "JetBrainsMono Nerd Font успешно установлен."
+else
+    echo "JetBrainsMono Nerd Font уже установлен."
 fi
-fc-cache -f >/dev/null 2>&1
 
 FONT_NAME="JetBrains Mono"
-if fc-list : family | grep -qi "JetBrainsMono Nerd Font"; then
+if run_as_user fc-list : family | grep -qE "^JetBrainsMono Nerd Font(,|\$)"; then
     FONT_NAME="JetBrainsMono Nerd Font"
 fi
 
-mkdir -p "$HOME/.config/fish" "$HOME/.local/share/konsole"
+run_as_user mkdir -p "$USER_HOME/.config/fish" "$USER_HOME/.local/share/konsole"
 
-cat << 'EOF' > "$HOME/.config/starship.toml"
+run_as_user tee "$USER_HOME/.config/starship.toml" > /dev/null << 'EOF'
 add_newline = false
 
 [character]
@@ -159,7 +175,7 @@ truncation_length = 6
 truncation_symbol = ""
 EOF
 
-cat << 'EOF' > "$HOME/.config/fish/config.fish"
+run_as_user tee "$USER_HOME/.config/fish/config.fish" > /dev/null << 'EOF'
 set -g -x fish_greeting ''
 
 alias upd='sudo dnf upgrade -y --refresh'
@@ -187,7 +203,7 @@ if status is-interactive
 end
 EOF
 
-cat << 'EOF' > "$HOME/.local/share/konsole/Newbl1nk.colorscheme"
+run_as_user tee "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme" > /dev/null << 'EOF'
 [Background]
 Color=27,35,44
 
@@ -286,7 +302,7 @@ Opacity=1
 Wallpaper=
 EOF
 
-cat << EOF > "$HOME/.local/share/konsole/Fish.profile"
+run_as_user tee "$USER_HOME/.local/share/konsole/Fish.profile" > /dev/null << EOF
 [Appearance]
 ColorScheme=Newbl1nk
 Font=${FONT_NAME},10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
@@ -297,9 +313,9 @@ Name=Fish
 Parent=FALLBACK/
 EOF
 
-kwriteconfig6 --file "$HOME/.config/konsolerc" --group "Desktop Entry" --key "DefaultProfile" "Fish.profile" || true
+run_as_user kwriteconfig6 --file "$USER_HOME/.config/konsolerc" --group "Desktop Entry" --key "DefaultProfile" "Fish.profile" || true
 
-cat << 'EOF' > "$HOME/.nanorc"
+run_as_user tee "$USER_HOME/.nanorc" > /dev/null << 'EOF'
 set historylog
 set linenumbers
 set titlecolor bold,lightwhite,blue
@@ -311,16 +327,16 @@ set keycolor bold,green
 bind ^S savefile main
 include "/usr/share/nano/*.nanorc"
 EOF
-sudo cp "$HOME/.nanorc" /root/.nanorc
+sudo install -m 0644 -o root -g root "$USER_HOME/.nanorc" /root/.nanorc
 
 STEP="смена оболочки пользователя на Fish"
-echo -e "\n${YELLOW}[6/6] Назначение Fish оболочкой по умолчанию для пользователя ${USER}...${NC}"
+echo -e "\n${YELLOW}[5/5] Назначение Fish оболочкой по умолчанию для пользователя ${TARGET_USER}...${NC}"
 FISH_BIN=$(command -v fish || echo "/usr/bin/fish")
 if [[ -x "$FISH_BIN" ]]; then
     if ! grep -qx "$FISH_BIN" /etc/shells 2>/dev/null; then
         echo "$FISH_BIN" | sudo tee -a /etc/shells > /dev/null
     fi
-    sudo usermod -s "$FISH_BIN" "$USER"
+    sudo usermod -s "$FISH_BIN" "$TARGET_USER"
 fi
 
 FINISHED=1

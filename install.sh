@@ -41,7 +41,7 @@ run_step() {
 while true; do
     clear
     S1="[ ]"
-    if rpm -q akmod-nvidia >/dev/null 2>&1 && [[ -f /etc/sysctl.d/99-nitro-tweaks.conf ]]; then
+    if rpm -q akmod-nvidia >/dev/null 2>&1 && [[ -f /etc/sysctl.d/99-nitro-tweaks.conf ]] && [[ -f /etc/snapper/configs/root ]]; then
         S1="${GREEN}[✓]${NC}"
     fi
 
@@ -56,10 +56,10 @@ while true; do
     fi
 
     echo -e "${CYAN}======================================================================${NC}"
-    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v58)       ${NC}"
+    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v60)       ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
-    echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Timeshift, NVIDIA, sysctl, Wi-Fi, journald"
-    echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, nvgame, PipeWire и Fish"
+    echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Btrfs Assistant, NVIDIA, sysctl, Wi-Fi"
+    echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, nvgame, утилит. и терминал"
     echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Установка Div Acer Manager Max (DAMX — кулеры и батарея)"
     echo -e "  ${GREEN}4)${NC}     Этап 4: Диагностика и проверка системы (15 пунктов)"
     echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук (обязательно после Этапа 1 и Этапа 2)"
@@ -87,7 +87,7 @@ while true; do
         5)
             echo -e "${YELLOW}Перезагрузка системы через 3 секунды...${NC}"
             sleep 3
-            sudo reboot
+            systemctl reboot 2>/dev/null || { sudo -v </dev/tty && sudo reboot; }
             ;;
         0)
             echo -e "${GREEN}Выход и очистка временных файлов.${NC}"

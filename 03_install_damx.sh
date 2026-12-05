@@ -33,10 +33,29 @@ on_exit() {
 }
 trap on_exit EXIT
 
-if [[ $EUID -eq 0 ]]; then
-    echo -e "${RED}Ошибка: не запускайте скрипт от имени root (без sudo).${NC}" >&2
-    exit 1
+TARGET_USER="${SUDO_USER:-$USER}"
+if [[ "$TARGET_USER" == "root" ]]; then
+echo -e "${RED}Ошибка: не запускайте скрипт из чистого root-сеанса (используйте обычного пользователя).${NC}" >&2
+exit 1
 fi
+
+USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+if [[ -z "$USER_HOME" || ! -d "$USER_HOME" ]]; then
+echo -e "${RED}Ошибка: не удалось определить домашний каталог пользователя ${TARGET_USER}.${NC}" >&2
+exit 1
+fi
+
+run_as_user() {
+    if [[ "$(id -un)" == "$TARGET_USER" ]]; then
+        "$@"
+    elif command -v runuser >/dev/null 2>&1; then
+        runuser -u "$TARGET_USER" -- "$@"
+    elif command -v su >/dev/null 2>&1; then
+        su -s /bin/bash "$TARGET_USER" -c "$(printf "%q " "$@")"
+    else
+        sudo -u "$TARGET_USER" "$@"
+    fi
+}
 
 if pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; then
     echo -e "${RED}Ошибка: пакетный менеджер DNF сейчас занят другим процессом. Дождитесь завершения и повторите.${NC}" >&2
@@ -68,8 +87,8 @@ echo -e "\n${YELLOW}[2/3] Поиск архива DAMX-*.tar.xz в папке Д
 rm -rf "$WORK_DAMX"
 mkdir -p "$WORK_DAMX"
 
-ARCHIVE_STORE="$HOME/Документы/damx-archives"
-LOCAL_ARCHIVE=$(find "$HOME/Документы" "$HOME/Documents" -maxdepth 3 -name "DAMX-*.tar.xz" ! -path "$ARCHIVE_STORE/*" 2>/dev/null | head -n 1 || true)
+ARCHIVE_STORE="$USER_HOME/Документы/damx-archives"
+LOCAL_ARCHIVE=$(find "$USER_HOME/Документы" "$USER_HOME/Documents" -maxdepth 3 -name "DAMX-*.tar.xz" ! -path "$ARCHIVE_STORE/*" 2>/dev/null | head -n 1 || true)
 
 if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
     LOCAL_ARCHIVE=$(find "$ARCHIVE_STORE" -maxdepth 2 -name "DAMX-*.tar.xz" 2>/dev/null | head -n 1 || true)
@@ -119,7 +138,7 @@ chmod +x "$INSTALL_SCRIPT"
 cd "$(dirname "$INSTALL_SCRIPT")"
 sudo ./"$(basename "$INSTALL_SCRIPT")" </dev/tty
 
-mkdir -p "$ARCHIVE_STORE"
+run_as_user mkdir -p "$ARCHIVE_STORE"
 if [[ "$(dirname "$LOCAL_ARCHIVE")" != "$ARCHIVE_STORE" ]]; then
     mv -f "$LOCAL_ARCHIVE" "$ARCHIVE_STORE/"
     echo -e "${CYAN}Архив перемещён в ${ARCHIVE_STORE} для последующей пересборки при обновлении ядра.${NC}"

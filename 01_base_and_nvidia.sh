@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, RPM FUSION, TIMESHIFT, NVIDIA, SYSCTL, WI-FI И ЖУРНАЛ
+# ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, RPM FUSION, BTRFS ASSISTANT, NVIDIA, SYSCTL, WI-FI
 # ВНИМАНИЕ: Скрипт создан автором под собственные нужды и конкретное железо
 # (Acer Nitro V15-51). Автор не несёт ответственности за последствия его использования.
 # ==============================================================================
@@ -44,7 +44,7 @@ sudo -v
 SUDO_PID=$!
 
 echo -e "${CYAN}======================================================================${NC}"
-echo -e "${CYAN}  ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, NVIDIA, ТВИКИ И ЖУРНАЛ (ACER NITRO V15-51) ${NC}"
+echo -e "${CYAN}  ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, NVIDIA И ТВИКИ (ACER NITRO V15-51)       ${NC}"
 echo -e "${CYAN}======================================================================${NC}"
 
 STEP="настройка DNF5"
@@ -68,15 +68,27 @@ sudo dnf install -y \
     "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VER}.noarch.rpm"
 sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1 || true
 
-STEP="обновление системы и установка Timeshift"
-echo -e "\n${YELLOW}[3/8] Обновление системы и установка утилиты снимков Timeshift...${NC}"
+STEP="обновление системы и настройка Btrfs Assistant + Snapper"
+echo -e "\n${YELLOW}[3/8] Обновление системы и настройка автоснимков Btrfs (Snapper + DNF5)...${NC}"
 sudo dnf upgrade -y --refresh
-sudo dnf install -y timeshift
+sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions
+
+if [[ ! -f /etc/snapper/configs/root ]]; then
+    sudo snapper -c root create-config /
+fi
+sudo snapper -c root set-config ALLOW_USERS="$USER" SYNC_ACL=yes TIMELINE_CREATE="no" NUMBER_LIMIT="10" NUMBER_LIMIT_IMPORTANT="5"
+sudo systemctl enable --now snapper-cleanup.timer
+
+sudo mkdir -p /etc/dnf/libdnf5-plugins/actions.d
+sudo tee /etc/dnf/libdnf5-plugins/actions.d/snapper.actions > /dev/null << 'EOF'
+pre_transaction::::/usr/bin/sh -c echo\ "tmp.cmd=$(ps\ -o\ command\ --no-headers\ -p\ '${pid}')"
+pre_transaction::::/usr/bin/sh -c echo\ "tmp.snapper_pre_number=$(snapper\ -c\ root\ create\ -t\ pre\ -c\ number\ -p\ -d\ '${tmp.cmd}')"
+post_transaction::::/usr/bin/sh -c if\ [\ -n\ "${tmp.snapper_pre_number}"\ ];\ then\ snapper\ -c\ root\ create\ -t\ post\ --pre-number\ "${tmp.snapper_pre_number}"\ -c\ number\ -d\ "${tmp.cmd}";\ fi
+EOF
 
 STEP="установка графического стека NVIDIA, Vulkan и Intel Media Driver"
 echo -e "\n${YELLOW}[4/8] Установка драйвера NVIDIA, CUDA, Vulkan и intel-media-driver...${NC}"
-sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader vulkan-tools intel-media-driver
-sudo systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service
+sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader intel-media-driver
 
 STEP="применение ядерных твиков sysctl, CAKE + BBR и отключение энергосбережения Wi-Fi"
 echo -e "\n${YELLOW}[5/8] Применение ядерных твиков sysctl (CAKE + BBR) и Wi-Fi powersave off...${NC}"
@@ -100,9 +112,6 @@ kernel.nmi_watchdog = 0
 # Сетевой стек CAKE + BBR для минимального джиттера в онлайн-играх
 net.core.default_qdisc = cake
 net.ipv4.tcp_congestion_control = bbr
-net.core.rmem_max = 16777216
-net.core.wmem_max = 16777216
-net.core.netdev_max_backlog = 16384
 EOF
 sudo sysctl --system
 
@@ -145,7 +154,7 @@ install iTCO_vendor_support /bin/true
 EOF
 
 CURRENT_KARGS=$(sudo grubby --info=DEFAULT | awk -F= '/^args=/{print $2}')
-if [[ "$CURRENT_KARGS" != *"modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"* ]]; then
+if [[ "$CURRENT_KARGS" != *"iTCO_wdt"* ]]; then
     sudo grubby --update-kernel=ALL --args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
 fi
 

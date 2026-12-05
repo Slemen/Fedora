@@ -33,19 +33,22 @@ else
     fail "1. Настройки DNF5 или репозитории RPM Fusion не активны"
 fi
 
-# 2. Timeshift
-if command -v timeshift >/dev/null 2>&1; then
-    ok "2. Утилита снимков Btrfs (Timeshift) установлена"
+# 2. Btrfs Assistant, Snapper и автоснимки DNF5
+if command -v btrfs-assistant >/dev/null 2>&1 && \
+   [[ -f /etc/snapper/configs/root ]] && \
+   [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]] && \
+   systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null; then
+    ok "2. Btrfs Assistant, Snapper (root), таймер очистки и хук DNF5 настроены"
 else
-    fail "2. Timeshift не установлен"
+    fail "2. Btrfs Assistant, конфиг Snapper, таймер или хук DNF5 не настроены"
 fi
 
 # 3. Графический стек (NVIDIA + intel-media-driver + Vulkan)
 if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1 && \
-   rpm -q intel-media-driver >/dev/null 2>&1 && command -v vulkaninfo >/dev/null 2>&1; then
+   rpm -q intel-media-driver >/dev/null 2>&1 && rpm -q vulkan-loader >/dev/null 2>&1; then
     ok "3. Графический стек активен (NVIDIA + intel-media-driver + Vulkan)"
 else
-    fail "3. Драйвер NVIDIA не активен или отсутствуют intel-media-driver / vulkaninfo"
+    fail "3. Драйвер NVIDIA не активен или отсутствуют intel-media-driver / vulkan-loader"
 fi
 
 # 4. ZRAM
@@ -87,12 +90,12 @@ else
     fail "8. Лимит логов journald не применён"
 fi
 
-# 9. Кодеки FFmpeg и утилиты видео
+# 9. Кодеки FFmpeg и драйвер VA-API NVIDIA
 if command -v ffmpeg >/dev/null 2>&1 && rpm -q ffmpeg >/dev/null 2>&1 && \
-   command -v vainfo >/dev/null 2>&1 && command -v glxinfo >/dev/null 2>&1; then
-    ok "9. Полные кодеки FFmpeg и утилиты VA-API / GLX (vainfo, glxinfo) установлены"
+   rpm -q libva-nvidia-driver >/dev/null 2>&1; then
+    ok "9. Полные кодеки FFmpeg и драйвер VA-API NVIDIA (libva-nvidia-driver) установлены"
 else
-    fail "9. Полный ffmpeg или утилиты vainfo / glxinfo не установлены"
+    fail "9. Полный ffmpeg или libva-nvidia-driver не установлены"
 fi
 
 # 10. PipeWire и Wayland
@@ -103,13 +106,12 @@ else
     fail "10. Отсутствуют конфиги PipeWire или Wayland"
 fi
 
-# 11. Игровое окружение и враппер nvgame (10 ГБ + DXVK)
+# 11. Игровое окружение, враппер nvgame и базовые утилиты (Git, Kate, ADB)
 if command -v steam >/dev/null 2>&1 && command -v gamemoderun >/dev/null 2>&1 && [[ -x /usr/local/bin/nvgame ]] && \
-   grep -q "__GL_SHADER_DISK_CACHE_SIZE=10737418240" /usr/local/bin/nvgame && \
-   grep -q "DXVK_STATE_CACHE=1" /usr/local/bin/nvgame; then
-    ok "11. Игровое окружение: Steam, GameMode и nvgame (кэш 10 ГБ + DXVK)"
+   command -v git >/dev/null 2>&1 && command -v kate >/dev/null 2>&1 && command -v adb >/dev/null 2>&1; then
+    ok "11. Игровое окружение (Steam, GameMode, nvgame) и утилиты (Git, Kate, ADB) установлены"
 else
-    fail "11. Steam, GameMode или враппер nvgame не настроены"
+    fail "11. Steam, GameMode, nvgame или утилиты (Git, Kate, ADB) установлены не полностью"
 fi
 
 # 12. Блокировка iTCO_wdt
