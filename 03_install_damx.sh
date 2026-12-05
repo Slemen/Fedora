@@ -35,14 +35,14 @@ trap on_exit EXIT
 
 TARGET_USER="${SUDO_USER:-$USER}"
 if [[ "$TARGET_USER" == "root" ]]; then
-echo -e "${RED}Ошибка: не запускайте скрипт из чистого root-сеанса (используйте обычного пользователя).${NC}" >&2
-exit 1
+    echo -e "${RED}Ошибка: не запускайте скрипт из чистого root-сеанса (используйте обычного пользователя).${NC}" >&2
+    exit 1
 fi
 
 USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 if [[ -z "$USER_HOME" || ! -d "$USER_HOME" ]]; then
-echo -e "${RED}Ошибка: не удалось определить домашний каталог пользователя ${TARGET_USER}.${NC}" >&2
-exit 1
+    echo -e "${RED}Ошибка: не удалось определить домашний каталог пользователя ${TARGET_USER}.${NC}" >&2
+    exit 1
 fi
 
 run_as_user() {

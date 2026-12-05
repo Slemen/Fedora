@@ -17,6 +17,7 @@ STEP="подготовка"
 FINISHED=0
 SUDO_PID=""
 PARENT_PID=$$
+TARGET_USER="${SUDO_USER:-$USER}"
 
 on_exit() {
     local rc=$?
@@ -77,7 +78,7 @@ sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions
 if [[ ! -f /etc/snapper/configs/root ]]; then
     sudo snapper -c root create-config /
 fi
-sudo snapper -c root set-config ALLOW_USERS="$USER" SYNC_ACL=yes TIMELINE_CREATE="no" NUMBER_LIMIT="10" NUMBER_LIMIT_IMPORTANT="5"
+sudo snapper -c root set-config ALLOW_USERS="$TARGET_USER" SYNC_ACL=yes TIMELINE_CREATE="no" NUMBER_LIMIT="10" NUMBER_LIMIT_IMPORTANT="5"
 sudo systemctl enable --now snapper-cleanup.timer
 
 sudo mkdir -p /etc/dnf/libdnf5-plugins/actions.d

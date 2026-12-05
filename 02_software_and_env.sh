@@ -97,19 +97,19 @@ EOF
 if command -v balooctl6 >/dev/null 2>&1; then
     baloo_rc="$USER_HOME/.config/baloofilerc"
     if [ ! -f "$baloo_rc" ]; then
-    printf "[General]
+        printf "[General]
 dbVersion=2
 exclude folders[\$e]=\$HOME/.local/share/Steam/
 " | run_as_user tee "$baloo_rc" >/dev/null
-else
-if grep -qE "^exclude folders" "$baloo_rc"; then
-run_as_user sed -i "s|^exclude folders.*|exclude folders[\$e]=\$HOME/.local/share/Steam/|" "$baloo_rc"
     else
-    printf "exclude folders[\$e]=\$HOME/.local/share/Steam/
+        if grep -qE "^exclude folders" "$baloo_rc"; then
+            run_as_user sed -i "s|^exclude folders.*|exclude folders[\$e]=\$HOME/.local/share/Steam/|" "$baloo_rc"
+        else
+            printf "exclude folders[\$e]=\$HOME/.local/share/Steam/
 " | run_as_user tee -a "$baloo_rc" >/dev/null
-fi
-fi
-run_as_user balooctl6 suspend || true
+        fi
+    fi
+    run_as_user balooctl6 suspend || true
     run_as_user balooctl6 resume || true
 fi
 
@@ -135,40 +135,37 @@ sudo chmod +x /usr/local/bin/nvgame
 STEP="установка Starship, шрифта JetBrainsMono Nerd Font и настройка Fish / Konsole / Nano"
 echo -e "\n${YELLOW}[4/5] Установка Starship, JetBrainsMono Nerd Font и настройка Fish + Konsole...${NC}"
 if ! command -v starship >/dev/null 2>&1; then
-echo ">>> Установка Starship из релизов GitHub..."
-TMP_TAR="$(mktemp --suffix=.tar.gz)"
-curl -fsSL --retry 3 "https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP_TAR"
-tar -tzf "$TMP_TAR" >/dev/null
-sudo tar -xzf "$TMP_TAR" -C /usr/local/bin starship
-sudo chmod +x /usr/local/bin/starship
-rm -f "$TMP_TAR"
-TMP_TAR=""
-echo "Starship успешно установлен."
+    echo ">>> Установка Starship из релизов GitHub..."
+    TMP_TAR="$(mktemp --suffix=.tar.gz)"
+    curl -fsSL --retry 3 "https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP_TAR"
+    tar -tzf "$TMP_TAR" >/dev/null
+    sudo tar -xzf "$TMP_TAR" -C /usr/local/bin starship
+    sudo chmod +x /usr/local/bin/starship
+    rm -f "$TMP_TAR"
+    TMP_TAR=""
+    echo "Starship успешно установлен."
 else
-echo "Starship уже установлен: $(command -v starship)"
+    echo "Starship уже установлен: $(command -v starship)"
 fi
 
 echo ">>> Установка JetBrainsMono Nerd Font из релизов GitHub..."
 FONT_DIR="$USER_HOME/.local/share/fonts/JetBrainsMonoNerd"
 run_as_user mkdir -p "$FONT_DIR"
 
-if ! run_as_user fc-list : family | grep -qE "^JetBrainsMono Nerd Font(,|\$)"; then
+if [[ -z "$(find "$FONT_DIR" -maxdepth 1 -name "JetBrainsMonoNerdFont-*.ttf" 2>/dev/null)" ]]; then
     TMP_ZIP="$(mktemp --suffix=.zip)"
     curl -fsSL --retry 3 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o "$TMP_ZIP"
     unzip -t "$TMP_ZIP" >/dev/null
     run_as_user unzip -qo "$TMP_ZIP" -d "$FONT_DIR" "*.ttf"
     rm -f "$TMP_ZIP"
     TMP_ZIP=""
-    run_as_user fc-cache -f >/dev/null 2>&1
+    run_as_user fc-cache -f "$FONT_DIR" >/dev/null 2>&1 || true
     echo "JetBrainsMono Nerd Font успешно установлен."
 else
     echo "JetBrainsMono Nerd Font уже установлен."
 fi
 
-FONT_NAME="JetBrains Mono"
-if run_as_user fc-list : family | grep -qE "^JetBrainsMono Nerd Font(,|\$)"; then
-    FONT_NAME="JetBrainsMono Nerd Font"
-fi
+FONT_NAME="JetBrainsMono Nerd Font"
 
 run_as_user mkdir -p "$USER_HOME/.config/fish" "$USER_HOME/.local/share/konsole"
 
