@@ -136,14 +136,17 @@ sudo chmod +x /usr/local/bin/nvgame
 STEP="установка Starship, шрифта JetBrainsMono Nerd Font и настройка Fish / Konsole / Nano"
 echo -e "\n${YELLOW}[4/5] Установка Starship, JetBrainsMono Nerd Font и настройка Fish + Konsole...${NC}"
 if ! command -v starship >/dev/null 2>&1; then
-    echo ">>> Установка Starship из релизов GitHub..."
-    TMP_TAR="$(mktemp --suffix=.tar.gz)"
-    curl -fsSL --retry 3 "https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP_TAR"
-    tar -tzf "$TMP_TAR" >/dev/null
-    sudo tar -xzf "$TMP_TAR" -C /usr/local/bin starship
-    sudo chmod +x /usr/local/bin/starship
-    rm -f "$TMP_TAR"
-    TMP_TAR=""
+echo ">>> Установка Starship из релизов GitHub..."
+TMP_TAR="$(mktemp --suffix=.tar.gz)"
+curl -fsSL --retry 3 "https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP_TAR"
+tar -tzf "$TMP_TAR" >/dev/null
+sudo tar -xzf "$TMP_TAR" -C /usr/local/bin starship
+sudo chmod +x /usr/local/bin/starship
+rm -f "$TMP_TAR"
+TMP_TAR=""
+echo "Starship успешно установлен."
+else
+echo "Starship уже установлен: $(command -v starship)"
 fi
 
 echo ">>> Установка JetBrainsMono Nerd Font из релизов GitHub..."
