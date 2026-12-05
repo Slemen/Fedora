@@ -91,7 +91,7 @@ ARCHIVE_STORE="$USER_HOME/Документы/damx-archives"
 LOCAL_ARCHIVE=$(find "$USER_HOME/Документы" "$USER_HOME/Documents" -maxdepth 3 -name "DAMX-*.tar.xz" ! -path "$ARCHIVE_STORE/*" 2>/dev/null | head -n 1 || true)
 
 if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
-    LOCAL_ARCHIVE=$(find "$ARCHIVE_STORE" -maxdepth 2 -name "DAMX-*.tar.xz" 2>/dev/null | head -n 1 || true)
+    LOCAL_ARCHIVE=$(find "$ARCHIVE_STORE" "$USER_HOME/Documents/damx-archives" -maxdepth 2 -name "DAMX-*.tar.xz" 2>/dev/null | head -n 1 || true)
 fi
 
 if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
