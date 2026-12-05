@@ -96,17 +96,13 @@ EOF
 
 if command -v balooctl6 >/dev/null 2>&1; then
     baloo_rc="$USER_HOME/.config/baloofilerc"
-    if [ ! -f "$baloo_rc" ]; then
-        printf "[General]
-dbVersion=2
-exclude folders[\$e]=\$HOME/.local/share/Steam/
-" | run_as_user tee "$baloo_rc" >/dev/null
+    if [[ ! -f "$baloo_rc" ]]; then
+        printf '[General]\ndbVersion=2\nexclude folders[$e]=$HOME/.local/share/Steam/\n' | run_as_user tee "$baloo_rc" >/dev/null
     else
-        if grep -qE "^exclude folders" "$baloo_rc"; then
-            run_as_user sed -i "s|^exclude folders.*|exclude folders[\$e]=\$HOME/.local/share/Steam/|" "$baloo_rc"
+        if grep -qE '^exclude folders' "$baloo_rc"; then
+            run_as_user sed -i 's|^exclude folders.*|exclude folders[$e]=$HOME/.local/share/Steam/|' "$baloo_rc"
         else
-            printf "exclude folders[\$e]=\$HOME/.local/share/Steam/
-" | run_as_user tee -a "$baloo_rc" >/dev/null
+            printf 'exclude folders[$e]=$HOME/.local/share/Steam/\n' | run_as_user tee -a "$baloo_rc" >/dev/null
         fi
     fi
     run_as_user balooctl6 suspend || true

@@ -95,9 +95,9 @@ if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
 fi
 
 if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
-    echo -e "${RED}Архив DAMX-*.tar.xz не найден в ~/Документы (или ~/Documents).${NC}" >&2
+    echo -e "${RED}Архив DAMX-*.tar.xz не найден в ${USER_HOME}/Документы (или ${USER_HOME}/Documents).${NC}" >&2
     echo -e "${YELLOW}Скачайте архив вручную из официального репозитория PXDiv / Div-Acer-Manager-Max (раздел Releases на GitHub).${NC}" >&2
-    echo -e "${YELLOW}Положите скачанный файл в папку ~/Документы и запустите Этап 3 снова.${NC}" >&2
+    echo -e "${YELLOW}Положите скачанный файл в папку ${USER_HOME}/Документы и запустите Этап 3 снова.${NC}" >&2
     exit 1
 fi
 
