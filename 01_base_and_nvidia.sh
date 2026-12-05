@@ -71,6 +71,7 @@ sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1 || true
 STEP="обновление системы и настройка Btrfs Assistant + Snapper"
 echo -e "\n${YELLOW}[3/8] Обновление системы и настройка автоснимков Btrfs (Snapper + DNF5)...${NC}"
 sudo dnf upgrade -y --refresh
+sudo systemctl daemon-reload
 sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions
 
 if [[ ! -f /etc/snapper/configs/root ]]; then
