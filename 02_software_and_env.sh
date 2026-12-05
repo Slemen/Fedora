@@ -95,8 +95,31 @@ ELECTRON_OZONE_PLATFORM_HINT=auto
 EOF
 
 if command -v balooctl6 >/dev/null 2>&1; then
-    run_as_user balooctl6 config add excludeFolders "$USER_HOME/.local/share/Steam" || true
-    run_as_user balooctl6 restart || true
+    steam_dir="$USER_HOME/.local/share/Steam"
+    baloo_rc="$USER_HOME/.config/baloofilerc"
+    run_as_user mkdir -p "$(dirname "$baloo_rc")"
+    if [[ ! -f "$baloo_rc" ]]; then
+        printf "[General]
+exclude folders=%s/
+" "$steam_dir" | run_as_user tee "$baloo_rc" >/dev/null
+    elif grep -qE "^exclude folders(\[[^]]*\])?=" "$baloo_rc"; then
+        cur="$(grep -E "^exclude folders(\[[^]]*\])?=" "$baloo_rc" | head -n 1 | cut -d= -f2-)"
+        cur_norm="${cur//\$HOME/$USER_HOME}"
+        case ",${cur_norm//\//}," in
+            "*,$steam_dir,*") ;;
+            *) run_as_user sed -i -E "s|^(exclude folders(\[[^]]*\])?=).*|${cur:+$cur,}$steam_dir/|" "$baloo_rc" || true ;;
+        esac
+    elif grep -q "^\[General\]" "$baloo_rc"; then
+        run_as_user sed -i "/^\[General\]/a exclude folders=$steam_dir/" "$baloo_rc" || true
+    else
+        printf "
+[General]
+exclude folders=%s/
+" "$steam_dir" | run_as_user tee -a "$baloo_rc" >/dev/null
+    fi
+    run_as_user balooctl6 suspend || true
+    run_as_user balooctl6 resume || true
+fig add excludeFolders "$USER_HOME/.local/share/Steam" || true
 fi
 
 sudo tee /usr/local/bin/nvgame > /dev/null << 'EOF'
