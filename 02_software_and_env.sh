@@ -119,7 +119,6 @@ exclude folders=%s/
     fi
     run_as_user balooctl6 suspend || true
     run_as_user balooctl6 resume || true
-fig add excludeFolders "$USER_HOME/.local/share/Steam" || true
 fi
 
 sudo tee /usr/local/bin/nvgame > /dev/null << 'EOF'
