@@ -209,7 +209,7 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
 
 * **Быстрый запуск меню установки на чистой системе:**
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
+  curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
   ```
 * **Отправка обновлений из локальной папки `~/Fedora` на GitHub:**
   ```fish
