@@ -1,7 +1,7 @@
 # Установка, настройка и шпаргалка команд для Fedora KDE (версия v60)
 
 **Оборудование:** Acer Nitro V15-51  
-*Внимание: скрипты созданы автором под собственные нужды и конкретное железо. Автор не несёт ответственности за последствия их использования.*
+*Внимание: скрипты созданы автором под собственные нужды и конкретное железо. Автор не несёт ответственности за последствия его использования.*
 
 ---
 
@@ -39,7 +39,7 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
 
 - [ ] **1.1.** Настройка пакетного менеджера DNF5 (`/etc/dnf/dnf.conf`): `[main]`, `defaultyes=True`, `ip_resolve=4`, `max_parallel_downloads=5`.
 - [ ] **1.2.** Подключение репозиториев RPM Fusion (Free и Nonfree) и `fedora-cisco-openh264`.
-- [ ] **1.3.** Полное обновление системы, установка **Btrfs Assistant + Snapper** (`libdnf5-plugin-actions`), создание конфигурации `root`, включение `snapper-cleanup.timer` и настройка автоснимков при `dnf upgrade`.
+- [ ] **1.3.** Настройка локали (`ru_RU.UTF-8` для интерфейса и даты/времени с наследованием `LC_TIME`, `uk_UA.UTF-8` для валюты, чисел, адресов и остальных форматов в `/etc/locale.conf` и `~/.config/plasma-localerc`), часового пояса `Europe/Kyiv`, полное обновление системы, установка **Btrfs Assistant + Snapper** (`libdnf5-plugin-actions`), создание конфигурации `root`, включение `snapper-cleanup.timer` и настройка автоснимков при `dnf upgrade`.
 - [ ] **1.4.** Установка графического стека (`akmod-nvidia`, CUDA, `vulkan-loader`, `intel-media-driver`) и контроль сборки модуля через `akmods` с индикатором прогресса по целевому ядру и проверкой логов ошибок.
 - [ ] **1.5.** Ядерные и сетевые твики `sysctl` (`/etc/sysctl.d/99-nitro-tweaks.conf`) и Wi-Fi:
   - Сетевой планировщик `CAKE` + `BBR` (`net.core.default_qdisc = cake`, `net.ipv4.tcp_congestion_control = bbr`)
@@ -78,7 +78,7 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
 
 ### Этап 4: Финальная диагностика (`04_verify_setup.sh`)
 
-- [ ] **4.1.** Проверка всех 15 актуальных пунктов конфигурации (ожидаемый результат: `УСПЕШНО: 15 | ОШИБОК: 0`).
+- [ ] **4.1.** Проверка всех 16 актуальных пунктов конфигурации (ожидаемый результат: `УСПЕШНО: 16 | ОШИБОК: 0`).
 
 ---
 
@@ -219,4 +219,3 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
   git commit -m "Update scripts to v60"
   git push origin main
   ```
-

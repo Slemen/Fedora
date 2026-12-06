@@ -130,6 +130,49 @@ wait_nvidia_akmod() {
     printf "\r${YELLOW}[!] Прошло %d сек. Если сборка akmods для ядра %s ещё идёт, дождитесь завершения перед перезагрузкой.%20s\n" "$max_wait" "$target_kver" ""
 }
 
+configure_locale_and_timezone() {
+    local target_user="${SUDO_USER:-$USER}"
+    local target_group
+    local target_home
+
+    target_group="$(id -gn "$target_user")"
+    target_home="$(getent passwd "$target_user" | cut -d: -f6)"
+    target_home="${target_home:-$HOME}"
+
+    sudo dnf install -y glibc-langpack-uk >/dev/null 2>&1 || true
+
+    sudo localectl set-locale \
+        LANG="ru_RU.UTF-8" \
+        LC_NUMERIC="uk_UA.UTF-8" \
+        LC_MONETARY="uk_UA.UTF-8" \
+        LC_PAPER="uk_UA.UTF-8" \
+        LC_NAME="uk_UA.UTF-8" \
+        LC_ADDRESS="uk_UA.UTF-8" \
+        LC_TELEPHONE="uk_UA.UTF-8" \
+        LC_MEASUREMENT="uk_UA.UTF-8"
+
+    sudo timedatectl set-timezone "Europe/Kyiv"
+
+    mkdir -p "$target_home/.config"
+    cat <<'EOF' > "$target_home/.config/plasma-localerc"
+[Formats]
+LANG=ru_RU.UTF-8
+LC_NUMERIC=uk_UA.UTF-8
+LC_MONETARY=uk_UA.UTF-8
+LC_PAPER=uk_UA.UTF-8
+LC_NAME=uk_UA.UTF-8
+LC_ADDRESS=uk_UA.UTF-8
+LC_TELEPHONE=uk_UA.UTF-8
+LC_MEASUREMENT=uk_UA.UTF-8
+
+[Translations]
+LANGUAGE=ru:uk:en_US
+EOF
+
+    rm -f "$target_home/.config/plasma-locale-settings.sh"
+    sudo chown "$target_user:$target_group" "$target_home/.config" "$target_home/.config/plasma-localerc"
+}
+
 if [[ $EUID -eq 0 ]]; then
     echo -e "${RED}Ошибка: не запускайте скрипт от имени root (без sudo).${NC}" >&2
     exit 1
@@ -185,8 +228,9 @@ sudo dnf install -y \
     "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VER}.noarch.rpm"
 sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1 || true
 
-STEP="обновление системы и настройка Btrfs Assistant + Snapper"
-echo -e "\n${YELLOW}[3/8] Обновление системы и настройка автоснимков Btrfs (Snapper + DNF5)...${NC}"
+STEP="обновление системы, локаль/часовой пояс и настройка Btrfs Assistant + Snapper"
+echo -e "\n${YELLOW}[3/8] Настройка локали/часового пояса, обновление системы и Snapper...${NC}"
+configure_locale_and_timezone
 sudo dnf upgrade -y --refresh
 sudo systemctl daemon-reload
 sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions

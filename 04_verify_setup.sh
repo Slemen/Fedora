@@ -33,7 +33,7 @@ run_as_user() {
 }
 
 echo -e "${CYAN}======================================================================${NC}"
-echo -e "${CYAN}  ДИАГНОСТИКА СИСТЕМЫ FEDORA KDE ДЛЯ ACER NITRO V15-51 (15 ПУНКТОВ)   ${NC}"
+echo -e "${CYAN}  ДИАГНОСТИКА СИСТЕМЫ FEDORA KDE ДЛЯ ACER NITRO V15-51 (16 ПУНКТОВ)   ${NC}"
 echo -e "${CYAN}======================================================================${NC}\n"
 
 # 1. DNF5 и RPM Fusion
@@ -172,6 +172,20 @@ if [[ "$FAILED_UNITS" -eq 0 ]]; then
     ok "15. Упавшие системные службы (systemd failed units) отсутствуют"
 else
     fail "15. Обнаружены упавшие службы systemd ($FAILED_UNITS шт.)"
+fi
+
+# 16. Локаль (ru_RU интерфейс и время, uk_UA форматы) и часовой пояс Europe/Kyiv
+CURRENT_TZ="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
+if [[ "$CURRENT_TZ" == "Europe/Kyiv" ]] && \
+   grep -q "^LANG=ru_RU.UTF-8$" /etc/locale.conf 2>/dev/null && \
+   grep -q "^LC_MONETARY=uk_UA.UTF-8$" /etc/locale.conf 2>/dev/null && \
+   ! grep -q "^LC_TIME=" /etc/locale.conf 2>/dev/null && \
+   grep -q "^LANG=ru_RU.UTF-8$" "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
+   grep -q "^LC_MONETARY=uk_UA.UTF-8$" "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
+   ! grep -q "^LC_TIME=" "$USER_HOME/.config/plasma-localerc" 2>/dev/null; then
+    ok "16. Локаль (ru_RU интерфейс и время, uk_UA форматы) и часовой пояс Europe/Kyiv настроены"
+else
+    fail "16. Проверьте часовой пояс (Europe/Kyiv), /etc/locale.conf и ~/.config/plasma-localerc"
 fi
 
 echo -e "\n${CYAN}======================================================================${NC}"
