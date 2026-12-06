@@ -30,6 +30,106 @@ on_exit() {
 }
 trap on_exit EXIT
 
+repeat_char() {
+    local ch="$1"
+    local count="$2"
+    local out=""
+    local i=0
+    while [[ $i -lt $count ]]; do
+        out+="$ch"
+        ((++i))
+    done
+    printf '%s' "$out"
+}
+
+has_nvidia_ko_for_kver() {
+    local kver="$1"
+    local mod_dir="/lib/modules/${kver}"
+    [[ -d "$mod_dir" ]] || return 1
+
+    local search_roots=()
+    for sub in "extra" "updates" "kernel/drivers/video"; do
+        [[ -d "${mod_dir}/${sub}" ]] && search_roots+=("${mod_dir}/${sub}")
+    done
+
+    if [[ ${#search_roots[@]} -gt 0 ]]; then
+        [[ -n "$(find "${search_roots[@]}" -name "nvidia.ko*" 2>/dev/null | head -n 1 || true)" ]]
+    else
+        [[ -n "$(find "$mod_dir" -maxdepth 4 -name "nvidia.ko*" 2>/dev/null | head -n 1 || true)" ]]
+    fi
+}
+
+find_akmod_fail_log() {
+    local kver="$1"
+    [[ -d /var/cache/akmods ]] || return 0
+    find /var/cache/akmods -maxdepth 3 -type f -mmin -10 \
+        \( -name "*nvidia*${kver}*fail*" -o -name "*${kver}*nvidia*fail*" \) \
+        2>/dev/null | sort -r | head -n 1 || true
+}
+
+wait_nvidia_akmod() {
+    local max_wait=180
+    local elapsed=0
+    local bar_width=24
+    local running_kver latest_kver target_kver
+
+    running_kver="$(uname -r)"
+    latest_kver="$(rpm -q --last kernel-core 2>/dev/null | head -n 1 | awk '{print $1}' | sed 's/^kernel-core-//' || true)"
+    target_kver="${latest_kver:-$running_kver}"
+
+    sleep 3
+
+    while [[ $elapsed -lt $max_wait ]]; do
+        local busy=0
+        if pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild)([[:space:]]|$)" >/dev/null 2>&1; then
+            busy=1
+        fi
+
+        local fail_logs=""
+        fail_logs="$(find_akmod_fail_log "$target_kver")"
+
+        local built=0
+        if rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver"; then
+            built=1
+        fi
+
+        if [[ -n "$fail_logs" && $busy -eq 0 ]]; then
+            printf "\r${RED}[!] Обнаружен лог ошибки сборки akmods (%s). Проверьте /var/cache/akmods/.${NC}%20s\n" "$fail_logs" ""
+            return 0
+        fi
+
+        if [[ $built -eq 1 && $busy -eq 0 && $elapsed -ge 6 ]]; then
+            if [[ "$target_kver" != "$running_kver" ]]; then
+                printf "\r${GREEN}[✓] Модуль NVIDIA для нового ядра %s собран (%s сек; перезагрузите ноутбук).${NC}%20s\n" "$target_kver" "$elapsed" ""
+            else
+                printf "\r${GREEN}[✓] Модуль NVIDIA для ядра %s собран (%s сек).${NC}%20s\n" "$target_kver" "$elapsed" ""
+            fi
+            return 0
+        fi
+
+        local filled=$(( elapsed * bar_width / max_wait ))
+        [[ $filled -gt $bar_width ]] && filled=$bar_width
+        local empty=$(( bar_width - filled ))
+        local bar=""
+        if [[ $filled -gt 0 ]]; then
+            bar+="$(repeat_char '#' "$filled")"
+        fi
+        if [[ $empty -gt 0 ]]; then
+            bar+="$(repeat_char '-' "$empty")"
+        fi
+
+        local status_txt="ожидание akmods (${target_kver})"
+        [[ $busy -eq 1 ]] && status_txt="сборка akmods (${target_kver})"
+        [[ $built -eq 1 ]] && status_txt="модуль ${target_kver} собран, ожидание"
+
+        printf "\r${CYAN}[%s] %3d/%3dс — %s${NC}" "$bar" "$elapsed" "$max_wait" "$status_txt"
+        sleep 2
+        elapsed=$(( elapsed + 2 ))
+    done
+
+    printf "\r${YELLOW}[!] Прошло %d сек. Если сборка akmods для ядра %s ещё идёт, дождитесь завершения перед перезагрузкой.%20s\n" "$max_wait" "$target_kver" ""
+}
+
 if [[ $EUID -eq 0 ]]; then
     echo -e "${RED}Ошибка: не запускайте скрипт от имени root (без sudo).${NC}" >&2
     exit 1
@@ -54,11 +154,25 @@ DNF_CONF="/etc/dnf/dnf.conf"
 sudo touch "$DNF_CONF"
 for param in "defaultyes=True" "ip_resolve=4"; do
     key="${param%%=*}"
-    if grep -qE "^${key}=" "$DNF_CONF"; then
-        sudo sed -i "s|^${key}=.*|${param}|" "$DNF_CONF"
-    else
-        echo "$param" | sudo tee -a "$DNF_CONF" > /dev/null
-    fi
+    val="${param#*=}"
+    sudo python3 - "$DNF_CONF" "$key" "$val" << 'PY'
+import sys, pathlib, re
+path, key, val = sys.argv[1], sys.argv[2], sys.argv[3]
+p = pathlib.Path(path)
+lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+pattern = re.compile(rf"^\s*{re.escape(key)}\s*=")
+replaced = False
+out = []
+for line in lines:
+    if pattern.match(line):
+        out.append(f"{key}={val}")
+        replaced = True
+    else:
+        out.append(line)
+if not replaced:
+    out.append(f"{key}={val}")
+p.write_text("\n".join(out) + "\n", encoding="utf-8")
+PY
 done
 
 STEP="подключение репозиториев RPM Fusion"
@@ -91,6 +205,7 @@ EOF
 STEP="установка графического стека NVIDIA, Vulkan и Intel Media Driver"
 echo -e "\n${YELLOW}[4/8] Установка драйвера NVIDIA, CUDA, Vulkan и intel-media-driver...${NC}"
 sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader intel-media-driver
+wait_nvidia_akmod
 
 STEP="применение ядерных твиков sysctl, CAKE + BBR и отключение энергосбережения Wi-Fi"
 echo -e "\n${YELLOW}[5/8] Применение ядерных твиков sysctl (CAKE + BBR) и Wi-Fi powersave off...${NC}"
@@ -98,10 +213,13 @@ sudo tee /etc/modules-load.d/network-tuning.conf > /dev/null << 'EOF'
 tcp_bbr
 sch_cake
 EOF
+sudo tee /etc/modules-load.d/ntsync.conf > /dev/null << 'EOF'
+ntsync
+EOF
 sudo modprobe tcp_bbr
 sudo modprobe sch_cake
+sudo modprobe ntsync 2>/dev/null || true
 
-sudo rm -f /etc/sysctl.d/99-cachyos-tweaks.conf
 sudo tee /etc/sysctl.d/99-nitro-tweaks.conf > /dev/null << 'EOF'
 # Оптимизация работы со сжатой памятью ZRAM и кэшем ФС
 vm.swappiness = 180
@@ -125,12 +243,9 @@ wifi.powersave = 2
 EOF
 sudo systemctl restart NetworkManager
 
-STEP="применение игровых правил udev (ntsync и планировщик I/O NVMe)"
-echo -e "\n${YELLOW}[6/8] Применение правил udev для ntsync и I/O NVMe...${NC}"
+STEP="применение игровых правил udev (планировщик I/O NVMe)"
+echo -e "\n${YELLOW}[6/8] Применение правил udev для I/O NVMe...${NC}"
 sudo tee /etc/udev/rules.d/99-gaming-optimizations.rules > /dev/null << 'EOF'
-# Доступ пользователя к драйверу синхронизации ntsync для Wine/Proton
-KERNEL=="ntsync", MODE="0660", TAG+="uaccess"
-
 # Минимальная задержка ввода-вывода для NVMe SSD
 ACTION=="add|change", KERNEL=="nvme[0-9]*", ATTR{queue/scheduler}="none"
 EOF
@@ -162,6 +277,6 @@ fi
 
 FINISHED=1
 echo -e "\n${GREEN}======================================================================${NC}"
-echo -e "${GREEN}  ЭТАП 1 ЗАВЕРШЁН! Подождите 2-3 минуты сборки модуля NVIDIA и         ${NC}"
-echo -e "${GREEN}  обязательно ПЕРЕЗАГРУЗИТЕ ноутбук перед запуском Этапа 2.           ${NC}"
+echo -e "${GREEN}  ЭТАП 1 ЗАВЕРШЁН! Модуль NVIDIA проверен — перед запуском Этапа 2   ${NC}"
+echo -e "${GREEN}  обязательно ПЕРЕЗАГРУЗИТЕ ноутбук (пункт 5 в меню).                 ${NC}"
 echo -e "${GREEN}======================================================================${NC}"

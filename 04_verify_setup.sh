@@ -20,14 +20,33 @@ TARGET_USER="${SUDO_USER:-$USER}"
 USER_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6)"
 USER_HOME="${USER_HOME:-$HOME}"
 
+run_as_user() {
+    if [[ "$(id -un)" == "$TARGET_USER" ]]; then
+        "$@"
+    elif command -v runuser >/dev/null 2>&1; then
+        runuser -u "$TARGET_USER" -- "$@"
+    elif command -v su >/dev/null 2>&1; then
+        su -s /bin/bash "$TARGET_USER" -c "$(printf "%q " "$@")"
+    else
+        sudo -u "$TARGET_USER" "$@"
+    fi
+}
+
 echo -e "${CYAN}======================================================================${NC}"
 echo -e "${CYAN}  ДИАГНОСТИКА СИСТЕМЫ FEDORA KDE ДЛЯ ACER NITRO V15-51 (15 ПУНКТОВ)   ${NC}"
 echo -e "${CYAN}======================================================================${NC}\n"
 
 # 1. DNF5 и RPM Fusion
+has_rpmfusion_repo() {
+    if dnf repolist --enabled 2>/dev/null | grep -qE 'rpmfusion-free|rpmfusion-nonfree'; then
+        return 0
+    fi
+    ls /etc/yum.repos.d/*rpmfusion*free*.repo /etc/yum.repos.d/*rpmfusion*nonfree*.repo >/dev/null 2>&1
+}
+
 if grep -q "defaultyes=True" /etc/dnf/dnf.conf 2>/dev/null && \
-   dnf repolist 2>/dev/null | grep -q "rpmfusion-free" && \
-   dnf repolist 2>/dev/null | grep -q "rpmfusion-nonfree"; then
+   grep -q "ip_resolve=4" /etc/dnf/dnf.conf 2>/dev/null && \
+   has_rpmfusion_repo; then
     ok "1. DNF5 настроен (defaultyes, IPv4) и репозитории RPM Fusion подключены"
 else
     fail "1. Настройки DNF5 или репозитории RPM Fusion не активны"
@@ -69,18 +88,22 @@ fi
 
 # 6. Ядерные твики памяти и CPU
 if [[ "$(sysctl -n vm.swappiness 2>/dev/null)" == "180" ]] && \
-   [[ "$(sysctl -n vm.compaction_proactiveness 2>/dev/null)" == "0" ]]; then
-    ok "6. Ядерные твики памяти и CPU (swappiness=180, compaction=0) применены"
+   [[ "$(sysctl -n vm.vfs_cache_pressure 2>/dev/null)" == "50" ]] && \
+   [[ "$(sysctl -n vm.compaction_proactiveness 2>/dev/null)" == "0" ]] && \
+   [[ "$(sysctl -n kernel.nmi_watchdog 2>/dev/null)" == "0" ]]; then
+    ok "6. Ядерные твики памяти и CPU (swappiness=180, vfs_cache=50, compaction=0, nmi_watchdog=0) применены"
 else
     fail "6. Ядерные твики sysctl применены не полностью"
 fi
 
-# 7. Правила udev (ntsync и I/O NVMe)
+# 7. Правила udev (I/O NVMe) и устройство ntsync
+[[ -c /dev/ntsync ]] || sudo modprobe ntsync 2>/dev/null || true
 if [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && \
-   grep -q "ntsync" /etc/udev/rules.d/99-gaming-optimizations.rules; then
-    ok "7. Правила udev (ntsync и планировщик I/O NVMe) применены"
+   grep -q "nvme" /etc/udev/rules.d/99-gaming-optimizations.rules && \
+   [[ -c /dev/ntsync ]]; then
+    ok "7. Правила udev (планировщик I/O NVMe) применены и устройство /dev/ntsync доступно"
 else
-    fail "7. Правила udev 99-gaming-optimizations.rules не найдены"
+    fail "7. Правила udev 99-gaming-optimizations.rules для NVMe не найдены или устройство /dev/ntsync отсутствует"
 fi
 
 # 8. Лимит логов journald
@@ -98,12 +121,11 @@ else
     fail "9. Полный ffmpeg или libva-nvidia-driver не установлены"
 fi
 
-# 10. PipeWire и Wayland
-if [[ -f "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" ]] && \
-   [[ -f "$USER_HOME/.config/environment.d/wayland-nvidia.conf" ]]; then
-    ok "10. Конфигурации PipeWire (min-quantum=1024) и Wayland созданы"
+# 10. PipeWire
+if [[ -f "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" ]]; then
+    ok "10. Конфигурация PipeWire (min-quantum=1024) создана"
 else
-    fail "10. Отсутствуют конфиги PipeWire или Wayland"
+    fail "10. Отсутствует конфиг PipeWire"
 fi
 
 # 11. Игровое окружение, враппер nvgame и базовые утилиты (Git, Kate, ADB)
@@ -115,14 +137,16 @@ else
 fi
 
 # 12. Блокировка iTCO_wdt
-if grep -q "blacklist iTCO_wdt" /etc/modprobe.d/watchdog.conf 2>/dev/null && ! lsmod | grep -q "^iTCO_wdt"; then
-    ok "12. Аппаратный таймер iTCO_wdt заблокирован"
+if grep -q "blacklist iTCO_wdt" /etc/modprobe.d/watchdog.conf 2>/dev/null && \
+   grep -q "iTCO_wdt" /proc/cmdline 2>/dev/null && \
+   ! lsmod | grep -q "^iTCO_wdt"; then
+    ok "12. Аппаратный таймер iTCO_wdt заблокирован (modprobe + GRUB)"
 else
-    fail "12. Модуль iTCO_wdt всё ещё загружен (проверьте перезагрузку)"
+    fail "12. Модуль iTCO_wdt не заблокирован в GRUB или всё ещё загружен (проверьте перезагрузку)"
 fi
 
 # 13. Профиль Konsole, Fish, Starship и Nano
-FONTS_LIST="$(fc-list : family 2>/dev/null || sudo -u "$TARGET_USER" fc-list : family 2>/dev/null || true)"
+FONTS_LIST="$(run_as_user fc-list : family 2>/dev/null || true)"
 if grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null && \
    [[ -f "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme" ]] && \
    grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_LIST" && \

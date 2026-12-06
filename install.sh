@@ -38,10 +38,56 @@ run_step() {
     fi
 }
 
+repeat_char() {
+    local ch="$1"
+    local count="$2"
+    local out=""
+    local i=0
+    while [[ $i -lt $count ]]; do
+        out+="$ch"
+        ((++i))
+    done
+    printf '%s' "$out"
+}
+
+reboot_with_countdown() {
+    local total=6
+    local bar_width=20
+    local remaining="$total"
+
+    echo -e "\n${YELLOW}Подготовка к перезагрузке ноутбука... (нажмите Ctrl+C для отмены)${NC}"
+    while [[ $remaining -gt 0 ]]; do
+        local elapsed=$(( total - remaining ))
+        local filled=$(( elapsed * bar_width / total ))
+        [[ $filled -gt $bar_width ]] && filled=$bar_width
+        local empty=$(( bar_width - filled ))
+        local bar=""
+        if [[ $filled -gt 0 ]]; then
+            bar+="$(repeat_char '#' "$filled")"
+        fi
+        if [[ $empty -gt 0 ]]; then
+            bar+="$(repeat_char '-' "$empty")"
+        fi
+
+        printf "\r${CYAN}[%s] Перезагрузка через %2d сек...${NC}" "$bar" "$remaining"
+        sleep 1
+        remaining=$(( remaining - 1 ))
+    done
+
+    local full_bar
+    full_bar="$(repeat_char '#' "$bar_width")"
+    printf "\r${GREEN}[%s] Перезагрузка сейчас!${NC}%15s\n" "$full_bar" ""
+    systemctl reboot 2>/dev/null || { sudo -v </dev/tty && sudo reboot; }
+}
+
 while true; do
     clear
     S1="[ ]"
-    if rpm -q akmod-nvidia >/dev/null 2>&1 && [[ -f /etc/sysctl.d/99-nitro-tweaks.conf ]] && [[ -f /etc/snapper/configs/root ]]; then
+    if rpm -q akmod-nvidia >/dev/null 2>&1 && \
+       [[ -f /etc/sysctl.d/99-nitro-tweaks.conf ]] && \
+       [[ -f /etc/snapper/configs/root ]] && \
+       [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && \
+       [[ -f /etc/modprobe.d/watchdog.conf ]]; then
         S1="${GREEN}[✓]${NC}"
     fi
 
@@ -59,7 +105,7 @@ while true; do
     echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v60)       ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
     echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Btrfs Assistant, NVIDIA, sysctl, Wi-Fi"
-    echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, nvgame, утилит. и терминал"
+    echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал"
     echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Установка Div Acer Manager Max (DAMX — кулеры и батарея)"
     echo -e "  ${GREEN}4)${NC}     Этап 4: Диагностика и проверка системы (15 пунктов)"
     echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук (обязательно после Этапа 1 и Этапа 2)"
@@ -85,9 +131,7 @@ while true; do
             read -rp "Нажмите Enter для возврата в меню..." </dev/tty
             ;;
         5)
-            echo -e "${YELLOW}Перезагрузка системы через 3 секунды...${NC}"
-            sleep 3
-            systemctl reboot 2>/dev/null || { sudo -v </dev/tty && sudo reboot; }
+            reboot_with_countdown
             ;;
         0)
             echo -e "${GREEN}Выход и очистка временных файлов.${NC}"

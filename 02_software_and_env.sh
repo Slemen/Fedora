@@ -45,10 +45,14 @@ if [[ -z "$USER_HOME" || ! -d "$USER_HOME" ]]; then
 fi
 
 run_as_user() {
-    if [[ $EUID -eq 0 ]]; then
-        sudo -u "$TARGET_USER" "$@"
-    else
+    if [[ "$(id -un)" == "$TARGET_USER" ]]; then
         "$@"
+    elif command -v runuser >/dev/null 2>&1; then
+        runuser -u "$TARGET_USER" -- "$@"
+    elif command -v su >/dev/null 2>&1; then
+        su -s /bin/bash "$TARGET_USER" -c "$(printf "%q " "$@")"
+    else
+        sudo -u "$TARGET_USER" "$@"
     fi
 }
 
@@ -79,9 +83,9 @@ echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, Fish, Git, Kate, A
 sudo dnf install -y steam gamemode fish nano-default-editor unzip git kate android-tools hunspell-ru
 sudo usermod -aG gamemode "$TARGET_USER"
 
-STEP="настройка звука PipeWire, Wayland и враппера nvgame"
-echo -e "\n${YELLOW}[3/5] Настройка PipeWire, Wayland, исключения Steam в Baloo и nvgame...${NC}"
-run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.config/environment.d" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache"
+STEP="настройка звука PipeWire и враппера nvgame"
+echo -e "\n${YELLOW}[3/5] Настройка PipeWire, исключения Steam в Baloo и nvgame...${NC}"
+run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache"
 
 run_as_user tee "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" > /dev/null << 'EOF'
 context.properties = {
@@ -90,23 +94,49 @@ context.properties = {
 }
 EOF
 
-run_as_user tee "$USER_HOME/.config/environment.d/wayland-nvidia.conf" > /dev/null << 'EOF'
-ELECTRON_OZONE_PLATFORM_HINT=auto
-EOF
-
 if command -v balooctl6 >/dev/null 2>&1; then
     baloo_rc="$USER_HOME/.config/baloofilerc"
+    steam_exclude_entry="${USER_HOME}/.local/share/Steam/"
+    steam_exclude_line="exclude folders[\$e]=${steam_exclude_entry}"
     if [[ ! -f "$baloo_rc" ]]; then
-        printf '[General]\ndbVersion=2\nexclude folders[$e]=$HOME/.local/share/Steam/\n' | run_as_user tee "$baloo_rc" >/dev/null
+        printf '[General]\ndbVersion=2\n%s\n' "$steam_exclude_line" | run_as_user tee "$baloo_rc" >/dev/null
     else
-        if grep -qE '^exclude folders' "$baloo_rc"; then
-            run_as_user sed -i 's|^exclude folders.*|exclude folders[$e]=$HOME/.local/share/Steam/|' "$baloo_rc"
-        else
-            printf 'exclude folders[$e]=$HOME/.local/share/Steam/\n' | run_as_user tee -a "$baloo_rc" >/dev/null
-        fi
+        run_as_user python3 - "$baloo_rc" "$steam_exclude_entry" "$steam_exclude_line" << 'PY'
+import sys, pathlib
+
+p = pathlib.Path(sys.argv[1])
+steam_dir = sys.argv[2]
+default_line = sys.argv[3]
+
+lines = p.read_text(encoding="utf-8").splitlines()
+replaced = False
+out = []
+
+for line in lines:
+    if line.startswith("exclude folders"):
+        key, sep, raw_val = line.partition("=")
+        if not sep:
+            out.append(line)
+            continue
+        existing = [item.strip() for item in raw_val.split(",") if item.strip()]
+        normalized = {item.rstrip("/") for item in existing}
+        if steam_dir.rstrip("/") not in normalized:
+            existing.append(steam_dir)
+        out.append(f"{key}={','.join(existing)}")
+        replaced = True
+    else:
+        out.append(line)
+
+if not replaced:
+    out.append(default_line)
+
+p.write_text("\n".join(out) + "\n", encoding="utf-8")
+PY
     fi
-    run_as_user balooctl6 suspend || true
-    run_as_user balooctl6 resume || true
+    if run_as_user test -n "${XDG_RUNTIME_DIR:-}" -a -S "${XDG_RUNTIME_DIR}/bus"; then
+        run_as_user balooctl6 suspend || true
+        run_as_user balooctl6 resume || true
+    fi
 fi
 
 sudo tee /usr/local/bin/nvgame > /dev/null << 'EOF'
@@ -155,7 +185,7 @@ if [[ -z "$(find "$FONT_DIR" -maxdepth 1 -name "JetBrainsMonoNerdFont-*.ttf" 2>/
     run_as_user unzip -qo "$TMP_ZIP" -d "$FONT_DIR" "*.ttf"
     rm -f "$TMP_ZIP"
     TMP_ZIP=""
-    run_as_user fc-cache -f "$FONT_DIR" >/dev/null 2>&1 || true
+    run_as_user fc-cache -fv >/dev/null 2>&1 || true
     echo "JetBrainsMono Nerd Font успешно установлен."
 else
     echo "JetBrainsMono Nerd Font уже установлен."

@@ -87,11 +87,30 @@ echo -e "\n${YELLOW}[2/3] Поиск архива DAMX-*.tar.xz в папке Д
 rm -rf "$WORK_DAMX"
 mkdir -p "$WORK_DAMX"
 
-ARCHIVE_STORE="$USER_HOME/Документы/damx-archives"
-LOCAL_ARCHIVE=$(find "$USER_HOME/Документы" "$USER_HOME/Documents" -maxdepth 3 -name "DAMX-*.tar.xz" ! -path "$ARCHIVE_STORE/*" 2>/dev/null | head -n 1 || true)
+if [[ -d "$USER_HOME/Документы" ]]; then
+    ARCHIVE_STORE="$USER_HOME/Документы/damx-archives"
+elif [[ -d "$USER_HOME/Documents" ]]; then
+    ARCHIVE_STORE="$USER_HOME/Documents/damx-archives"
+else
+    ARCHIVE_STORE="$USER_HOME/Документы/damx-archives"
+fi
+
+SEARCH_DIRS=()
+[[ -d "$USER_HOME/Документы" ]] && SEARCH_DIRS+=("$USER_HOME/Документы")
+[[ -d "$USER_HOME/Documents" ]] && SEARCH_DIRS+=("$USER_HOME/Documents")
+
+LOCAL_ARCHIVE=""
+if [[ ${#SEARCH_DIRS[@]} -gt 0 ]]; then
+    LOCAL_ARCHIVE=$(find "${SEARCH_DIRS[@]}" -maxdepth 3 -name "DAMX-*.tar.xz" ! -path "$USER_HOME/Документы/damx-archives/*" ! -path "$USER_HOME/Documents/damx-archives/*" 2>/dev/null | sort -V | tail -n 1 || true)
+fi
 
 if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
-    LOCAL_ARCHIVE=$(find "$ARCHIVE_STORE" "$USER_HOME/Documents/damx-archives" -maxdepth 2 -name "DAMX-*.tar.xz" 2>/dev/null | head -n 1 || true)
+    STORE_DIRS=()
+    [[ -d "$USER_HOME/Документы/damx-archives" ]] && STORE_DIRS+=("$USER_HOME/Документы/damx-archives")
+    [[ -d "$USER_HOME/Documents/damx-archives" ]] && STORE_DIRS+=("$USER_HOME/Documents/damx-archives")
+    if [[ ${#STORE_DIRS[@]} -gt 0 ]]; then
+        LOCAL_ARCHIVE=$(find "${STORE_DIRS[@]}" -maxdepth 2 -name "DAMX-*.tar.xz" 2>/dev/null | sort -V | tail -n 1 || true)
+    fi
 fi
 
 if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
@@ -124,9 +143,13 @@ if grep -rq "strscpy(" "/lib/modules/${RUNNING_KERNEL}/build/include/linux/strin
     find "$WORK_DAMX" -name "linuwu_sense.c" -exec sed -i 's/\bstrncpy(/strscpy(/g' {} +
 fi
 
-INSTALL_SCRIPT=$(find "$WORK_DAMX" -maxdepth 3 -name "setup.sh" | head -n 1 || true)
+# Ищем установщик предпочтительно внутри распакованного каталога проекта DAMX
+DAMX_ROOT="$(find "$WORK_DAMX" -mindepth 1 -maxdepth 2 -type d \( -iname "*damx*" -o -iname "*acer*manager*" \) | head -n 1 || true)"
+SEARCH_ROOT="${DAMX_ROOT:-$WORK_DAMX}"
+
+INSTALL_SCRIPT=$(find "$SEARCH_ROOT" -maxdepth 2 -name "setup.sh" | head -n 1 || true)
 if [[ -z "$INSTALL_SCRIPT" ]]; then
-    INSTALL_SCRIPT=$(find "$WORK_DAMX" -maxdepth 3 -name "install.sh" | head -n 1 || true)
+    INSTALL_SCRIPT=$(find "$SEARCH_ROOT" -maxdepth 2 -name "install.sh" | head -n 1 || true)
 fi
 
 if [[ -z "$INSTALL_SCRIPT" ]]; then
@@ -139,8 +162,9 @@ cd "$(dirname "$INSTALL_SCRIPT")"
 sudo ./"$(basename "$INSTALL_SCRIPT")" </dev/tty
 
 run_as_user mkdir -p "$ARCHIVE_STORE"
-if [[ "$(dirname "$LOCAL_ARCHIVE")" != "$ARCHIVE_STORE" ]]; then
-    mv -f "$LOCAL_ARCHIVE" "$ARCHIVE_STORE/"
+DEST_ARCHIVE="$ARCHIVE_STORE/$(basename "$LOCAL_ARCHIVE")"
+if [[ "$LOCAL_ARCHIVE" != "$DEST_ARCHIVE" ]]; then
+    run_as_user mv -f "$LOCAL_ARCHIVE" "$DEST_ARCHIVE"
     echo -e "${CYAN}Архив перемещён в ${ARCHIVE_STORE} для последующей пересборки при обновлении ядра.${NC}"
 fi
 
