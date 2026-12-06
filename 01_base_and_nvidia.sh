@@ -68,7 +68,7 @@ find_akmod_fail_log() {
 }
 
 wait_nvidia_akmod() {
-    local max_wait=180
+    local max_wait=120
     local elapsed=0
     local bar_width=24
     local running_kver latest_kver target_kver
