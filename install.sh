@@ -107,7 +107,7 @@ while true; do
     echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Btrfs Assistant, NVIDIA, sysctl, Wi-Fi"
     echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал"
     echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Установка Div Acer Manager Max (DAMX — кулеры и батарея)"
-    echo -e "  ${GREEN}4)${NC}     Этап 4: Диагностика и проверка системы (15 пунктов)"
+    echo -e "  ${GREEN}4)${NC}     Этап 4: Диагностика и проверка системы (16 пунктов)"
     echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук (обязательно после Этапа 1 и Этапа 2)"
     echo -e "  ${RED}0)${NC}     Выход"
     echo -e "${CYAN}======================================================================${NC}"
