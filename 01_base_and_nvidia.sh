@@ -149,10 +149,12 @@ echo -e "${CYAN}  ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, NVIDIA И ТВ�
 echo -e "${CYAN}======================================================================${NC}"
 
 STEP="настройка DNF5"
-echo -e "\n${YELLOW}[1/8] Настройка пакетного менеджера DNF5 (defaultyes, IPv4)...${NC}"
+echo -e "\n${YELLOW}[1/8] Настройка пакетного менеджера DNF5 ([main], defaultyes, IPv4, 5 потоков)...${NC}"
 DNF_CONF="/etc/dnf/dnf.conf"
 sudo touch "$DNF_CONF"
-for param in "defaultyes=True" "ip_resolve=4"; do
+grep -q "^\[main\]" "$DNF_CONF" || echo "[main]" | sudo tee -a "$DNF_CONF" >/dev/null
+
+for param in "defaultyes=True" "ip_resolve=4" "max_parallel_downloads=5"; do
     key="${param%%=*}"
     val="${param#*=}"
     sudo python3 - "$DNF_CONF" "$key" "$val" << 'PY'
