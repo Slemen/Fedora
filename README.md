@@ -28,7 +28,7 @@
 ## Быстрый запуск на чистой системе
 
 ```bash
-curl -fsSL https://githubusercontent.com -o /tmp/install.sh && bash /tmp/install.sh
+curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
 ```
 
 ---
@@ -37,7 +37,7 @@ curl -fsSL https://githubusercontent.com -o /tmp/install.sh && bash /tmp/install
 
 ### Этап 1: Базовая настройка, Btrfs Assistant, NVIDIA, Wi-Fi и udev (`01_base_and_nvidia.sh`)
 
-- [ ] **1.1.** Настройка пакетного менеджера DNF5 (`/etc/dnf/dnf.conf`): `defaultyes=True`, `ip_resolve=4`.
+- [ ] **1.1.** Настройка пакетного менеджера DNF5 (`/etc/dnf/dnf.conf`): `[main]`, `defaultyes=True`, `ip_resolve=4`, `max_parallel_downloads=5`.
 - [ ] **1.2.** Подключение репозиториев RPM Fusion (Free и Nonfree) и `fedora-cisco-openh264`.
 - [ ] **1.3.** Полное обновление системы, установка **Btrfs Assistant + Snapper** (`libdnf5-plugin-actions`), создание конфигурации `root`, включение `snapper-cleanup.timer` и настройка автоснимков при `dnf upgrade`.
 - [ ] **1.4.** Установка графического стека (`akmod-nvidia`, CUDA, `vulkan-loader`, `intel-media-driver`) и контроль сборки модуля через `akmods` с индикатором прогресса по целевому ядру и проверкой логов ошибок.
