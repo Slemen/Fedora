@@ -44,10 +44,12 @@ has_rpmfusion_repo() {
     ls /etc/yum.repos.d/*rpmfusion*free*.repo /etc/yum.repos.d/*rpmfusion*nonfree*.repo >/dev/null 2>&1
 }
 
-if grep -q "defaultyes=True" /etc/dnf/dnf.conf 2>/dev/null && \
+if grep -q "^\[main\]" /etc/dnf/dnf.conf 2>/dev/null && \
+   grep -q "defaultyes=True" /etc/dnf/dnf.conf 2>/dev/null && \
    grep -q "ip_resolve=4" /etc/dnf/dnf.conf 2>/dev/null && \
+   grep -q "max_parallel_downloads=5" /etc/dnf/dnf.conf 2>/dev/null && \
    has_rpmfusion_repo; then
-    ok "1. DNF5 настроен (defaultyes, IPv4) и репозитории RPM Fusion подключены"
+    ok "1. DNF5 настроен ([main], defaultyes, IPv4, 5 потоков) и репозитории RPM Fusion подключены"
 else
     fail "1. Настройки DNF5 или репозитории RPM Fusion не активны"
 fi
