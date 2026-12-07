@@ -272,8 +272,9 @@ vm.swappiness = 180
 vm.vfs_cache_pressure = 50
 vm.compaction_proactiveness = 0
 
-# Снижение накладных расходов CPU
+# Снижение накладных расходов CPU и устранение фризов от split-lock в играх
 kernel.nmi_watchdog = 0
+kernel.split_lock_mitigate = 0
 
 # Сетевой стек CAKE + BBR для минимального джиттера в онлайн-играх
 net.core.default_qdisc = cake
