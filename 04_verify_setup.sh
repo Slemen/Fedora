@@ -92,8 +92,9 @@ fi
 if [[ "$(sysctl -n vm.swappiness 2>/dev/null)" == "180" ]] && \
    [[ "$(sysctl -n vm.vfs_cache_pressure 2>/dev/null)" == "50" ]] && \
    [[ "$(sysctl -n vm.compaction_proactiveness 2>/dev/null)" == "0" ]] && \
-   [[ "$(sysctl -n kernel.nmi_watchdog 2>/dev/null)" == "0" ]]; then
-    ok "6. Ядерные твики памяти и CPU (swappiness=180, vfs_cache=50, compaction=0, nmi_watchdog=0) применены"
+   [[ "$(sysctl -n kernel.nmi_watchdog 2>/dev/null)" == "0" ]] && \
+   [[ "$(sysctl -n kernel.split_lock_mitigate 2>/dev/null)" == "0" ]]; then
+    ok "6. Ядерные твики памяти и CPU (swappiness=180, vfs_cache=50, compaction=0, nmi_watchdog=0, split_lock=0) применены"
 else
     fail "6. Ядерные твики sysctl применены не полностью"
 fi

@@ -45,7 +45,7 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
   - Сетевой планировщик `CAKE` + `BBR` (`net.core.default_qdisc = cake`, `net.ipv4.tcp_congestion_control = bbr`)
   - Автозагрузка модулей `tcp_bbr`, `sch_cake` и `ntsync` (`/etc/modules-load.d/`)
   - Отключение энергосбережения Wi-Fi (`/etc/NetworkManager/conf.d/wifi-powersave-off.conf`)
-  - Оптимизация ZRAM и CPU: `vm.swappiness = 180`, `vm.vfs_cache_pressure = 50`, `vm.compaction_proactiveness = 0`, `kernel.nmi_watchdog = 0`
+  - Оптимизация ZRAM и CPU: `vm.swappiness = 180`, `vm.vfs_cache_pressure = 50`, `vm.compaction_proactiveness = 0`, `kernel.nmi_watchdog = 0`, `kernel.split_lock_mitigate = 0`
 - [ ] **1.6.** Правила `udev` (`/etc/udev/rules.d/99-gaming-optimizations.rules`):
   - Планировщик ввода-вывода `none` для NVMe SSD
 - [ ] **1.7.** Ограничение размера логов `systemd-journald` до 150 МБ.
