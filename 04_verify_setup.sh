@@ -55,18 +55,32 @@ else
 fi
 
 # 2. Btrfs Assistant, Snapper и автоснимки DNF5
-if command -v btrfs-assistant >/dev/null 2>&1 && \
-   [[ -f /etc/snapper/configs/root ]] && \
-   [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]] && \
-   systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null; then
-    ok "2. Btrfs Assistant, Snapper (root), таймер очистки и хук DNF5 настроены"
-else
-    fail "2. Btrfs Assistant, конфиг Snapper, таймер или хук DNF5 не настроены"
+snapper_user_ok=0
+if [[ -f /etc/snapper/configs/root ]]; then
+    allow_users_val="$(awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || true)"
+    if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]] || grep -qw "$TARGET_USER" <<< "${allow_users_val//,/ }"; then
+        snapper_user_ok=1
+    fi
 fi
 
-# 3. Графический стек (NVIDIA + intel-media-driver + Vulkan)
-if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1 && \
-   rpm -q intel-media-driver >/dev/null 2>&1 && rpm -q vulkan-loader >/dev/null 2>&1; then
+if command -v btrfs-assistant >/dev/null 2>&1 && \
+   [[ -f /etc/snapper/configs/root ]] && \
+   [[ "$snapper_user_ok" -eq 1 ]] && \
+   [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]] && \
+   systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null; then
+    ok "2. Btrfs Assistant, Snapper (root + ALLOW_USERS), таймер очистки и хук DNF5 настроены"
+else
+    fail "2. Btrfs Assistant, конфиг Snapper, ALLOW_USERS, таймер или хук DNF5 не настроены"
+fi
+
+# 3. Графический стек (NVIDIA + intel-media-driver + Vulkan с учётом RTD3)
+nvidia_ok=0
+if command -v nvidia-smi >/dev/null 2>&1 && lsmod | grep -q "^nvidia" && \
+   __NV_PRIME_RENDER_OFFLOAD=1 nvidia-smi >/dev/null 2>&1; then
+    nvidia_ok=1
+fi
+
+if [[ "$nvidia_ok" -eq 1 ]] && rpm -q intel-media-driver >/dev/null 2>&1 && rpm -q vulkan-loader >/dev/null 2>&1; then
     ok "3. Графический стек активен (NVIDIA + intel-media-driver + Vulkan)"
 else
     fail "3. Драйвер NVIDIA не активен или отсутствуют intel-media-driver / vulkan-loader"
@@ -90,23 +104,24 @@ fi
 
 # 6. Ядерные твики памяти и CPU
 if [[ "$(sysctl -n vm.swappiness 2>/dev/null)" == "180" ]] && \
+   [[ "$(sysctl -n vm.max_map_count 2>/dev/null)" == "2147483642" ]] && \
    [[ "$(sysctl -n vm.vfs_cache_pressure 2>/dev/null)" == "50" ]] && \
    [[ "$(sysctl -n vm.compaction_proactiveness 2>/dev/null)" == "0" ]] && \
    [[ "$(sysctl -n kernel.nmi_watchdog 2>/dev/null)" == "0" ]] && \
    [[ "$(sysctl -n kernel.split_lock_mitigate 2>/dev/null)" == "0" ]]; then
-    ok "6. Ядерные твики памяти и CPU (swappiness=180, vfs_cache=50, compaction=0, nmi_watchdog=0, split_lock=0) применены"
+    ok "6. Ядерные твики памяти и CPU (swappiness=180, max_map_count, vfs_cache=50, compaction=0, nmi_watchdog=0, split_lock=0) применены"
 else
     fail "6. Ядерные твики sysctl применены не полностью"
 fi
 
-# 7. Правила udev (I/O NVMe) и устройство ntsync
+# 7. Устройство ntsync и udev
 [[ -c /dev/ntsync ]] || sudo modprobe ntsync 2>/dev/null || true
 if [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && \
-   grep -q "nvme" /etc/udev/rules.d/99-gaming-optimizations.rules && \
+   grep -q "ntsync" /etc/udev/rules.d/99-gaming-optimizations.rules && \
    [[ -c /dev/ntsync ]]; then
-    ok "7. Правила udev (планировщик I/O NVMe) применены и устройство /dev/ntsync доступно"
+    ok "7. Правила udev (ntsync) применены и устройство /dev/ntsync доступно"
 else
-    fail "7. Правила udev 99-gaming-optimizations.rules для NVMe не найдены или устройство /dev/ntsync отсутствует"
+    fail "7. Правила udev 99-gaming-optimizations.rules не найдены или устройство /dev/ntsync отсутствует"
 fi
 
 # 8. Лимит логов journald
@@ -125,10 +140,11 @@ else
 fi
 
 # 10. PipeWire
-if [[ -f "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" ]]; then
-    ok "10. Конфигурация PipeWire (min-quantum=1024) создана"
+if [[ -f "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" ]] && \
+   grep -q "default.clock.rate = 48000" "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" 2>/dev/null; then
+    ok "10. Конфигурация PipeWire (48000 Гц) создана"
 else
-    fail "10. Отсутствует конфиг PipeWire"
+    fail "10. Отсутствует или неверно настроен конфиг PipeWire"
 fi
 
 # 11. Игровое окружение, враппер nvgame и базовые утилиты (Git, Kate, ADB)
@@ -150,21 +166,27 @@ fi
 
 # 13. Профиль Konsole, Fish, Starship и Nano
 FONTS_LIST="$(run_as_user fc-list : family 2>/dev/null || true)"
+FISH_PROFILE="$USER_HOME/.local/share/konsole/Fish.profile"
 if grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null && \
    [[ -f "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme" ]] && \
+   [[ -f "$FISH_PROFILE" ]] && \
+   grep -q "Font=JetBrainsMono Nerd Font,10," "$FISH_PROFILE" 2>/dev/null && \
    grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_LIST" && \
    command -v fish >/dev/null 2>&1 && command -v starship >/dev/null 2>&1 && \
    [[ -f "$USER_HOME/.nanorc" ]]; then
-    ok "13. Терминал: Konsole (Fish + Newbl1nk + Nerd Font), Starship и Nano настроены"
+    ok "13. Терминал: Konsole (Fish + 10pt + Newbl1nk + Nerd Font), Starship и Nano настроены"
 else
-    fail "13. Настройки Konsole, шрифта Nerd Font, Fish, Starship или Nano неполные"
+    fail "13. Настройки Konsole, шрифта Nerd Font (10pt), Fish, Starship или Nano неполные"
 fi
 
-# 14. Div Acer Manager Max (DAMX) и модуль ядра linuwu_sense
-if (command -v DAMX >/dev/null 2>&1 || [[ -x /usr/bin/DAMX ]]) && lsmod | grep -q "^linuwu_sense"; then
-    ok "14. Div Acer Manager Max (DAMX) и модуль ядра linuwu_sense активны"
+# 14. Div Acer Manager Max (DAMX), модуль ядра linuwu_sense и автопересборка на новом ядре
+if (command -v DAMX >/dev/null 2>&1 || [[ -x /usr/bin/DAMX ]]) && \
+   lsmod | grep -q "^linuwu_sense" && \
+   [[ -d /usr/src/linuwu-sense ]] && \
+   systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null; then
+    ok "14. Div Acer Manager Max (DAMX), linuwu_sense и автопересборка на новом ядре активны"
 else
-    fail "14. DAMX не установлен или модуль ядра linuwu_sense не загружен"
+    fail "14. DAMX не установлен, linuwu_sense не загружен или не настроена автопересборка"
 fi
 
 # 15. Состояние служб systemd

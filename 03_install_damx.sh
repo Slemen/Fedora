@@ -78,9 +78,9 @@ echo -e "${CYAN}================================================================
 echo -e "${CYAN}  ЭТАП 3: УСТАНОВКА DIV ACER MANAGER MAX (DAMX) (ACER NITRO V15-51)   ${NC}"
 echo -e "${CYAN}======================================================================${NC}"
 
-STEP="установка сборочных зависимостей DKMS"
+STEP="установка сборочных зависимостей"
 echo -e "\n${YELLOW}[1/3] Установка зависимостей для сборки модуля ядра linuwu_sense (${RUNNING_KERNEL})...${NC}"
-sudo dnf install -y dkms "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
+sudo dnf install -y "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
 
 STEP="поиск локального архива DAMX"
 echo -e "\n${YELLOW}[2/3] Поиск архива DAMX-*.tar.xz в папке Документы...${NC}"
@@ -160,6 +160,56 @@ fi
 chmod +x "$INSTALL_SCRIPT"
 cd "$(dirname "$INSTALL_SCRIPT")"
 sudo ./"$(basename "$INSTALL_SCRIPT")" </dev/tty
+
+LINUWU_DIR=$(find "$WORK_DAMX" -name "linuwu_sense.c" -exec dirname {} \; | head -n 1 || true)
+if [[ -n "$LINUWU_DIR" && -f "$LINUWU_DIR/Makefile" ]]; then
+    sudo rm -rf /usr/src/linuwu-sense
+    sudo cp -r "$LINUWU_DIR" /usr/src/linuwu-sense
+
+    sudo mkdir -p /usr/local/libexec
+    sudo tee /usr/local/libexec/linuwu-sense-rebuild.sh > /dev/null << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+KVER="$(uname -r)"
+SRC_DIR="/usr/src/linuwu-sense"
+MOD_DIR="/lib/modules/${KVER}/extra"
+
+[[ -d "$SRC_DIR" && -f "$SRC_DIR/Makefile" ]] || exit 0
+[[ -d "/lib/modules/${KVER}/build" ]] || exit 0
+
+if ! ls "${MOD_DIR}"/linuwu_sense.ko* >/dev/null 2>&1; then
+    make -C "$SRC_DIR" KVER="$KVER" KERNELRELEASE="$KVER" clean all
+    make -C "$SRC_DIR" KVER="$KVER" KERNELRELEASE="$KVER" install
+    depmod -a "$KVER"
+fi
+
+modprobe linuwu_sense 2>/dev/null || true
+EOF
+    sudo chmod +x /usr/local/libexec/linuwu-sense-rebuild.sh
+
+    sudo tee /etc/systemd/system/linuwu-sense-rebuild.service > /dev/null << 'EOF'
+[Unit]
+Description=Rebuild and load linuwu_sense kernel module for new kernel
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-modules-load.service damx-daemon.service
+ConditionPathExists=!/lib/modules/%v/extra/linuwu_sense.ko
+ConditionPathExists=!/lib/modules/%v/extra/linuwu_sense.ko.xz
+ConditionPathExists=!/lib/modules/%v/extra/linuwu_sense.ko.zst
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/linuwu-sense-rebuild.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target
+EOF
+
+    sudo systemctl daemon-reload
+    sudo systemctl enable linuwu-sense-rebuild.service
+fi
 
 run_as_user mkdir -p "$ARCHIVE_STORE"
 DEST_ARCHIVE="$ARCHIVE_STORE/$(basename "$LOCAL_ARCHIVE")"

@@ -27,11 +27,12 @@ run_step() {
     local script_name="$1"
     mkdir -p "$WORK_DIR"
     if [[ -f "${SCRIPT_DIR}/${script_name}" && "${SCRIPT_DIR}" != "/tmp" ]]; then
-        echo -e "${CYAN}Запуск локального скрипта: ${script_name}${NC}"
+        echo -e "${CYAN}[Источник: локальный файл] Запуск скрипта: ${script_name}${NC}"
         bash "${SCRIPT_DIR}/${script_name}" </dev/tty
     else
-        echo -e "${CYAN}Загрузка с GitHub: ${script_name}${NC}"
-        curl -fsSL --retry 3 --retry-delay 2 "${REPO_RAW}/${script_name}?t=$(date +%s)" -o "${WORK_DIR}/${script_name}"
+        local url="${REPO_RAW}/${script_name}"
+        echo -e "${CYAN}[Источник: ${url}] Загрузка с GitHub: ${script_name}${NC}"
+        curl -fsSL --retry 3 --retry-delay 2 "${url}?t=$(date +%s)" -o "${WORK_DIR}/${script_name}"
         chmod +x "${WORK_DIR}/${script_name}"
         bash "${WORK_DIR}/${script_name}" </dev/tty
         rm -f "${WORK_DIR}/${script_name}"

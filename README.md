@@ -1,6 +1,6 @@
 # Установка, настройка и шпаргалка команд для Fedora KDE (версия v60)
 
-**Оборудование:** Acer Nitro V15-51  
+**Оборудование:** Acer Nitro V15-51 (Intel Core i5-13420H + NVIDIA GeForce RTX 3050 6GB)  
 *Внимание: скрипты созданы автором под собственные нужды и конкретное железо. Автор не несёт ответственности за последствия его использования.*
 
 ---
@@ -37,33 +37,33 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
 
 ### Этап 1: Базовая настройка, Btrfs Assistant, NVIDIA, Wi-Fi и udev (`01_base_and_nvidia.sh`)
 
-- [ ] **1.1.** Настройка пакетного менеджера DNF5 (`/etc/dnf/dnf.conf`): `[main]`, `defaultyes=True`, `ip_resolve=4`, `max_parallel_downloads=5`.
+- [ ] **1.1.** Проверка сети (`fedoraproject.org`) и настройка пакетного менеджера DNF5 (`/etc/dnf/dnf.conf`): `[main]`, `defaultyes=True`, `ip_resolve=4`, `max_parallel_downloads=5`.
 - [ ] **1.2.** Подключение репозиториев RPM Fusion (Free и Nonfree) и `fedora-cisco-openh264`.
-- [ ] **1.3.** Настройка локали (`ru_RU.UTF-8` для интерфейса и даты/времени с наследованием `LC_TIME`, `uk_UA.UTF-8` для валюты, чисел, адресов и остальных форматов в `/etc/locale.conf` и `~/.config/plasma-localerc`), часового пояса `Europe/Kyiv`, полное обновление системы, установка **Btrfs Assistant + Snapper** (`libdnf5-plugin-actions`), создание конфигурации `root`, включение `snapper-cleanup.timer` и настройка автоснимков при `dnf upgrade`.
+- [ ] **1.3.** Настройка локали (`ru_RU.UTF-8` для интерфейса и даты/времени с наследованием `LC_TIME`, `uk_UA.UTF-8` для валюты, чисел, адресов и остальных форматов в `/etc/locale.conf` и `~/.config/plasma-localerc`), часового пояса `Europe/Kyiv`, полное обновление системы, установка **Btrfs Assistant + Snapper** (`libdnf5-plugin-actions`), создание конфигурации `root`, безопасное обновление `ALLOW_USERS` (с сохранением существующих пользователей без `root`), включение `snapper-cleanup.timer` и настройка автоснимков при `dnf upgrade`.
 - [ ] **1.4.** Установка графического стека (`akmod-nvidia`, CUDA, `vulkan-loader`, `intel-media-driver`) и контроль сборки модуля через `akmods` с индикатором прогресса по целевому ядру и проверкой логов ошибок.
 - [ ] **1.5.** Ядерные и сетевые твики `sysctl` (`/etc/sysctl.d/99-nitro-tweaks.conf`) и Wi-Fi:
   - Сетевой планировщик `CAKE` + `BBR` (`net.core.default_qdisc = cake`, `net.ipv4.tcp_congestion_control = bbr`)
   - Автозагрузка модулей `tcp_bbr`, `sch_cake` и `ntsync` (`/etc/modules-load.d/`)
   - Отключение энергосбережения Wi-Fi (`/etc/NetworkManager/conf.d/wifi-powersave-off.conf`)
-  - Оптимизация ZRAM и CPU: `vm.swappiness = 180`, `vm.vfs_cache_pressure = 50`, `vm.compaction_proactiveness = 0`, `kernel.nmi_watchdog = 0`, `kernel.split_lock_mitigate = 0`
+  - Оптимизация памяти, ZRAM и CPU: `vm.swappiness = 180`, `vm.max_map_count = 2147483642`, `vm.vfs_cache_pressure = 50`, `vm.compaction_proactiveness = 0`, `kernel.nmi_watchdog = 0`, `kernel.split_lock_mitigate = 0`
 - [ ] **1.6.** Правила `udev` (`/etc/udev/rules.d/99-gaming-optimizations.rules`):
-  - Планировщик ввода-вывода `none` для NVMe SSD
+  - Доступ к устройству синхронизации `/dev/ntsync` для Wine/Proton
 - [ ] **1.7.** Ограничение размера логов `systemd-journald` до 150 МБ.
-- [ ] **1.8.** Надёжная блокировка аппаратного таймера `iTCO_wdt` (`modprobe.d` + `grubby`).
+- [ ] **1.8.** Надёжная блокировка аппаратного таймера `iTCO_wdt` (`modprobe.d`, немедленная выгрузка модуля и `grubby`).
 - [ ] **1.9.** **Обязательная перезагрузка** (пункт 5 в меню со шкалой обратного отсчёта) и создание первого эталонного снимка в **Btrfs Assistant** (вкладка Snapper → New).
 
 ---
 
 ### Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал (`02_software_and_env.sh`)
 
-- [ ] **2.1.** Замена `ffmpeg-free` на полный `ffmpeg`, установка кодеков GStreamer и драйвера `libva-nvidia-driver`.
+- [ ] **2.1.** Проверка сети (`fedoraproject.org`), замена `ffmpeg-free` на полный `ffmpeg`, установка кодеков GStreamer и драйвера `libva-nvidia-driver`.
 - [ ] **2.2.** Установка чистого Steam, GameMode (с добавлением пользователя в группу `gamemode`), базовых утилит (`fish`, `git`, `kate`, `android-tools`, `unzip`) и словаря `hunspell-ru`.
-- [ ] **2.3.** Настройка звука PipeWire (`min-quantum = 1024`) и исключение каталога `~/.local/share/Steam` из индексатора файлов KDE Baloo (с сохранением уже существующих исключённых папок).
+- [ ] **2.3.** Настройка частоты дискретизации PipeWire (`default.clock.rate = 48000` на динамическом буфере без принудительного `min-quantum`) и исключение каталога `~/.local/share/Steam` из индексатора файлов KDE Baloo (с сохранением уже существующих исключённых папок).
 - [ ] **2.4.** Создание враппера `/usr/local/bin/nvgame`:
   - Дискретная карта NVIDIA + `gamemoderun`
   - Кэш шейдеров NVIDIA (10 ГБ) и `DXVK_STATE_CACHE=1` без автоочистки
   - *Параметры запуска игры в Steam:* `nvgame %command%`
-- [ ] **2.5.** Прямая установка Starship и шрифта JetBrainsMono Nerd Font (10pt) из официальных релизов GitHub (с проверкой целостности архивов и автоочисткой временных файлов), настройка Fish (алиасы `upd`, `clean`, `gpuinfo`; индикатор времени выполнения команд в минутах и секундах слева перед промптом), Konsole (профиль `Fish` + схема `Newbl1nk`) и Nano.
+- [ ] **2.5.** Прямая установка Starship и шрифта JetBrainsMono Nerd Font (`10pt`) из официальных релизов GitHub (с проверкой целостности архивов и автоочисткой временных файлов), настройка Fish (алиасы `upd`, `clean`, `gpuinfo`; индикатор времени выполнения команд в минутах и секундах слева перед промптом), смена оболочки пользователя на `/usr/bin/fish` через `usermod`, настройка Konsole (профиль `Fish` + схема `Newbl1nk`) и Nano.
 - [ ] **2.6.** **Обязательная перезагрузка** перед Этапом 3.
 
 ---
@@ -71,14 +71,14 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
 ### Этап 3: Управление ноутбуком Acer Nitro V15-51 (`03_install_damx.sh`)
 
 - [ ] **3.1.** Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка `kernel-devel-$(uname -r)` и компиляция `linuwu_sense` (с патчем `strncpy` -> `strscpy` для совместимости со свежими ядрами).
-- [ ] **3.2.** Поиск локального архива `DAMX-*.tar.xz` в `~/Документы` или `~/Documents` (с резервным поиском в `damx-archives`), установка и перенос архива в каталог `damx-archives` для последующей пересборки при обновлении ядра.
+- [ ] **3.2.** Поиск локального архива `DAMX-*.tar.xz` в `~/Документы` или `~/Documents` (с резервным поиском в `damx-archives`), установка, сохранение пропатченных исходников в `/usr/src/linuwu-sense`, создание каталога `/usr/local/libexec`, включение сервиса `linuwu-sense-rebuild.service` для автоматической пересборки `linuwu_sense` при загрузке нового ядра и перенос архива в каталог `damx-archives`.
 - [ ] **3.3.** Ручная привязка кнопки Nitro на команду `DAMX` в настройках KDE Plasma.
 
 ---
 
 ### Этап 4: Финальная диагностика (`04_verify_setup.sh`)
 
-- [ ] **4.1.** Проверка всех 16 актуальных пунктов конфигурации (ожидаемый результат: `УСПЕШНО: 16 | ОШИБОК: 0`).
+- [ ] **4.1.** Проверка всех 16 актуальных пунктов конфигурации с учётом RTD3 для RTX 3050, `vm.max_map_count` и автопересборки `linuwu_sense` (ожидаемый результат: `УСПЕШНО: 16 | ОШИБОК: 0`).
 
 ---
 
@@ -109,9 +109,9 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
   ```fish
   DAMX
   ```
-* **Проверка статуса фоновой службы DAMX и модуля ядра `linuwu_sense`:**
+* **Проверка статуса фоновой службы DAMX, сервиса автопересборки и модуля ядра `linuwu_sense`:**
   ```fish
-  systemctl status damx-daemon.service
+  systemctl status damx-daemon.service linuwu-sense-rebuild.service
   lsmod | grep linuwu_sense
   ```
   *(Примечание: в выводе `systemctl list-unit-files` для `damx-daemon.service` в столбце `PRESET` может отображаться `disabled`, при этом сама служба при штатной работе активна и запущена.)*
@@ -172,10 +172,6 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
 * **Проверка параметров монтирования разделов (по умолчанию `relatime,compress=zstd:1`):**
   ```fish
   findmnt -t btrfs -o TARGET,OPTIONS
-  ```
-* **Проверка планировщика ввода-вывода NVMe (должно быть `[none]`; при нескольких SSD проверьте также `nvme1n1` и т.д.):**
-  ```fish
-  cat /sys/block/nvme0n1/queue/scheduler
   ```
 * **Ручной запуск очистки блоков SSD (TRIM):**
   ```fish

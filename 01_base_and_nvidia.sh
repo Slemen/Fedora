@@ -17,7 +17,6 @@ STEP="подготовка"
 FINISHED=0
 SUDO_PID=""
 PARENT_PID=$$
-TARGET_USER="${SUDO_USER:-$USER}"
 
 on_exit() {
     local rc=$?
@@ -29,6 +28,20 @@ on_exit() {
     fi
 }
 trap on_exit EXIT
+
+resolve_target_user() {
+    local candidate="${SUDO_USER:-$USER}"
+    if [[ "$candidate" == "root" ]]; then
+        local login_user
+        login_user="$(logname 2>/dev/null || true)"
+        if [[ -n "$login_user" && "$login_user" != "root" ]]; then
+            candidate="$login_user"
+        fi
+    fi
+    printf '%s' "$candidate"
+}
+
+TARGET_USER="$(resolve_target_user)"
 
 repeat_char() {
     local ch="$1"
@@ -131,12 +144,17 @@ wait_nvidia_akmod() {
 }
 
 configure_locale_and_timezone() {
-    local target_user="${SUDO_USER:-$USER}"
+    local target_user="$TARGET_USER"
     local target_group
     local target_home
 
-    target_group="$(id -gn "$target_user")"
-    target_home="$(getent passwd "$target_user" | cut -d: -f6)"
+    if id "$target_user" >/dev/null 2>&1; then
+        target_group="$(id -gn "$target_user")"
+        target_home="$(getent passwd "$target_user" | cut -d: -f6)"
+    else
+        target_group="$(id -gn "$USER")"
+        target_home="$HOME"
+    fi
     target_home="${target_home:-$HOME}"
 
     sudo dnf install -y glibc-langpack-uk >/dev/null 2>&1 || true
@@ -170,11 +188,58 @@ LANGUAGE=ru:uk:en_US
 EOF
 
     rm -f "$target_home/.config/plasma-locale-settings.sh"
-    sudo chown "$target_user:$target_group" "$target_home/.config" "$target_home/.config/plasma-localerc"
+    if id "$target_user" >/dev/null 2>&1; then
+        sudo chown "$target_user:$target_group" "$target_home/.config" "$target_home/.config/plasma-localerc"
+    fi
+}
+
+configure_snapper_allow_users() {
+    local cfg_file="/etc/snapper/configs/root"
+    local desired_users="$1"
+    [[ -f "$cfg_file" ]] || return 0
+
+    if [[ -z "$desired_users" || "$desired_users" == "root" ]]; then
+        return 0
+    fi
+
+    sudo python3 - "$cfg_file" "$desired_users" << 'PY'
+import pathlib, re, sys
+
+cfg_path = pathlib.Path(sys.argv[1])
+desired = [u.strip() for u in sys.argv[2].split(",") if u.strip() and u.strip() != "root"]
+if not desired:
+    sys.exit(0)
+
+text = cfg_path.read_text(encoding="utf-8")
+match = re.search(r'(?m)^ALLOW_USERS="([^"]*)"', text)
+current = []
+if match:
+    current = [u.strip() for u in match.group(1).split(",") if u.strip() and u.strip() != "root"]
+
+merged = list(dict.fromkeys(current + desired))
+new_line = f'ALLOW_USERS="{",".join(merged)}"'
+
+if match:
+    text = re.sub(r'(?m)^ALLOW_USERS="[^"]*"', new_line, text, count=1)
+else:
+    text = text.rstrip() + "\n" + new_line + "\n"
+
+cfg_path.write_text(text, encoding="utf-8")
+PY
 }
 
 if [[ $EUID -eq 0 ]]; then
     echo -e "${RED}Ошибка: не запускайте скрипт от имени root (без sudo).${NC}" >&2
+    exit 1
+fi
+
+if [[ "$TARGET_USER" == "root" ]] || ! id "$TARGET_USER" >/dev/null 2>&1; then
+    echo -e "${RED}Ошибка: не удалось определить обычного пользователя для ALLOW_USERS в Snapper (текущий: ${TARGET_USER}).${NC}" >&2
+    exit 1
+fi
+
+if ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
+    echo -e "${RED}Ошибка: нет подключения к интернету (не удалось достучаться до fedoraproject.org). Проверьте сеть и повторите.${NC}" >&2
     exit 1
 fi
 
@@ -238,7 +303,8 @@ sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions
 if [[ ! -f /etc/snapper/configs/root ]]; then
     sudo snapper -c root create-config /
 fi
-sudo snapper -c root set-config ALLOW_USERS="$TARGET_USER" SYNC_ACL=yes TIMELINE_CREATE="no" NUMBER_LIMIT="10" NUMBER_LIMIT_IMPORTANT="5"
+sudo snapper -c root set-config SYNC_ACL=yes TIMELINE_CREATE="no" NUMBER_LIMIT="10" NUMBER_LIMIT_IMPORTANT="5"
+configure_snapper_allow_users "$TARGET_USER"
 sudo systemctl enable --now snapper-cleanup.timer
 
 sudo mkdir -p /etc/dnf/libdnf5-plugins/actions.d
@@ -269,6 +335,7 @@ sudo modprobe ntsync 2>/dev/null || true
 sudo tee /etc/sysctl.d/99-nitro-tweaks.conf > /dev/null << 'EOF'
 # Оптимизация работы со сжатой памятью ZRAM и кэшем ФС
 vm.swappiness = 180
+vm.max_map_count = 2147483642
 vm.vfs_cache_pressure = 50
 vm.compaction_proactiveness = 0
 
@@ -290,11 +357,10 @@ wifi.powersave = 2
 EOF
 sudo systemctl restart NetworkManager
 
-STEP="применение игровых правил udev (планировщик I/O NVMe)"
-echo -e "\n${YELLOW}[6/8] Применение правил udev для I/O NVMe...${NC}"
+STEP="применение игровых правил udev (ntsync)"
+echo -e "\n${YELLOW}[6/8] Применение правил udev для ntsync...${NC}"
 sudo tee /etc/udev/rules.d/99-gaming-optimizations.rules > /dev/null << 'EOF'
-# Минимальная задержка ввода-вывода для NVMe SSD
-ACTION=="add|change", KERNEL=="nvme[0-9]*", ATTR{queue/scheduler}="none"
+KERNEL=="ntsync", MODE="0660", TAG+="uaccess"
 EOF
 sudo udevadm control --reload-rules && sudo udevadm trigger
 
@@ -316,6 +382,7 @@ blacklist iTCO_vendor_support
 install iTCO_wdt /bin/true
 install iTCO_vendor_support /bin/true
 EOF
+sudo modprobe -r iTCO_wdt iTCO_vendor_support 2>/dev/null || true
 
 CURRENT_KARGS=$(sudo grubby --info=DEFAULT | awk -F= '/^args=/{print $2}')
 if [[ "$CURRENT_KARGS" != *"iTCO_wdt"* ]]; then

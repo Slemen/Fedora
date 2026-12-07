@@ -56,6 +56,11 @@ run_as_user() {
     fi
 }
 
+if ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
+    echo -e "${RED}Ошибка: нет подключения к интернету (не удалось достучаться до fedoraproject.org). Проверьте сеть и повторите.${NC}" >&2
+    exit 1
+fi
+
 if pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; then
     echo -e "${RED}Ошибка: пакетный менеджер DNF сейчас занят другим процессом. Дождитесь завершения и повторите.${NC}" >&2
     exit 1
@@ -90,7 +95,6 @@ run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.
 run_as_user tee "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" > /dev/null << 'EOF'
 context.properties = {
     default.clock.rate = 48000
-    default.clock.min-quantum = 1024
 }
 EOF
 
@@ -192,6 +196,7 @@ else
 fi
 
 FONT_NAME="JetBrainsMono Nerd Font"
+FONT_SIZE="10"
 
 run_as_user mkdir -p "$USER_HOME/.config/fish" "$USER_HOME/.local/share/konsole"
 
@@ -345,7 +350,7 @@ EOF
 run_as_user tee "$USER_HOME/.local/share/konsole/Fish.profile" > /dev/null << EOF
 [Appearance]
 ColorScheme=Newbl1nk
-Font=${FONT_NAME},10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+Font=${FONT_NAME},${FONT_SIZE},-1,5,400,0,0,0,0,0,0,0,0,0,0,1
 
 [General]
 Command=/usr/bin/fish
@@ -370,12 +375,14 @@ EOF
 sudo install -m 0644 -o root -g root "$USER_HOME/.nanorc" /root/.nanorc
 
 STEP="смена оболочки пользователя на Fish"
-echo -e "\n${YELLOW}[5/5] Назначение Fish оболочкой по умолчанию для пользователя ${TARGET_USER}...${NC}"
-FISH_BIN=$(command -v fish || echo "/usr/bin/fish")
+echo -e "\n${YELLOW}[5/5] Назначение /usr/bin/fish оболочкой по умолчанию для пользователя ${TARGET_USER}...${NC}"
+FISH_BIN="/usr/bin/fish"
 if [[ -x "$FISH_BIN" ]]; then
-    if ! grep -qx "$FISH_BIN" /etc/shells 2>/dev/null; then
-        echo "$FISH_BIN" | sudo tee -a /etc/shells > /dev/null
-    fi
+    for shell_path in "/usr/bin/fish" "/bin/fish"; do
+        if ! grep -qx "$shell_path" /etc/shells 2>/dev/null; then
+            echo "$shell_path" | sudo tee -a /etc/shells > /dev/null
+        fi
+    done
     sudo usermod -s "$FISH_BIN" "$TARGET_USER"
 fi
 
