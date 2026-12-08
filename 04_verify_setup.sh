@@ -75,9 +75,10 @@ fi
 
 # 3. Графический стек (NVIDIA + intel-media-driver + Vulkan с учётом RTD3)
 nvidia_ok=0
-if command -v nvidia-smi >/dev/null 2>&1 && lsmod | grep -q "^nvidia" && \
-   __NV_PRIME_RENDER_OFFLOAD=1 nvidia-smi >/dev/null 2>&1; then
-    nvidia_ok=1
+if command -v nvidia-smi >/dev/null 2>&1 && lsmod | grep -q "^nvidia"; then
+    if __NV_PRIME_RENDER_OFFLOAD=1 nvidia-smi >/dev/null 2>&1 || { sleep 1; __NV_PRIME_RENDER_OFFLOAD=1 nvidia-smi >/dev/null 2>&1; }; then
+        nvidia_ok=1
+    fi
 fi
 
 if [[ "$nvidia_ok" -eq 1 ]] && rpm -q intel-media-driver >/dev/null 2>&1 && rpm -q vulkan-loader >/dev/null 2>&1; then
@@ -115,7 +116,6 @@ else
 fi
 
 # 7. Устройство ntsync и udev
-[[ -c /dev/ntsync ]] || sudo modprobe ntsync 2>/dev/null || true
 if [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && \
    grep -q "ntsync" /etc/udev/rules.d/99-gaming-optimizations.rules && \
    [[ -c /dev/ntsync ]]; then
@@ -131,12 +131,12 @@ else
     fail "8. Лимит логов journald не применён"
 fi
 
-# 9. Кодеки FFmpeg и драйвер VA-API NVIDIA
+# 9. Кодеки FFmpeg, Bluetooth-аудио и драйвер VA-API NVIDIA
 if command -v ffmpeg >/dev/null 2>&1 && rpm -q ffmpeg >/dev/null 2>&1 && \
-   rpm -q libva-nvidia-driver >/dev/null 2>&1; then
-    ok "9. Полные кодеки FFmpeg и драйвер VA-API NVIDIA (libva-nvidia-driver) установлены"
+   rpm -q libva-nvidia-driver libfreeaptx libldac fdk-aac >/dev/null 2>&1; then
+    ok "9. Полные кодеки FFmpeg, Bluetooth-кодеки (aptx/ldac/aac) и VA-API NVIDIA установлены"
 else
-    fail "9. Полный ffmpeg или libva-nvidia-driver не установлены"
+    fail "9. Полный ffmpeg, Bluetooth-кодеки или libva-nvidia-driver установлены не полностью"
 fi
 
 # 10. PipeWire
@@ -148,7 +148,8 @@ else
 fi
 
 # 11. Игровое окружение, враппер nvgame и базовые утилиты (Git, Kate, ADB)
-if command -v steam >/dev/null 2>&1 && command -v gamemoderun >/dev/null 2>&1 && [[ -x /usr/local/bin/nvgame ]] && \
+if command -v steam >/dev/null 2>&1 && rpm -q steam-devices >/dev/null 2>&1 && \
+   command -v gamemoderun >/dev/null 2>&1 && [[ -x /usr/local/bin/nvgame ]] && \
    command -v git >/dev/null 2>&1 && command -v kate >/dev/null 2>&1 && command -v adb >/dev/null 2>&1; then
     ok "11. Игровое окружение (Steam, GameMode, nvgame) и утилиты (Git, Kate, ADB) установлены"
 else

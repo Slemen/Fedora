@@ -33,9 +33,26 @@ on_exit() {
 }
 trap on_exit EXIT
 
-TARGET_USER="${SUDO_USER:-$USER}"
-if [[ "$TARGET_USER" == "root" ]]; then
-    echo -e "${RED}Ошибка: не запускайте скрипт из чистого root-сеанса (используйте обычного пользователя).${NC}" >&2
+resolve_target_user() {
+    local candidate="${SUDO_USER:-$USER}"
+    if [[ "$candidate" == "root" ]]; then
+        local login_user
+        login_user="$(logname 2>/dev/null || true)"
+        if [[ -n "$login_user" && "$login_user" != "root" ]]; then
+            candidate="$login_user"
+        fi
+    fi
+    printf '%s' "$candidate"
+}
+
+if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
+    echo -e "${RED}Ошибка: требуется интерактивный терминал (TTY).${NC}" >&2
+    exit 1
+fi
+
+TARGET_USER="$(resolve_target_user)"
+if [[ "$TARGET_USER" == "root" ]] || ! id "$TARGET_USER" >/dev/null 2>&1; then
+    echo -e "${RED}Ошибка: не запускайте скрипт от имени root или без корректного обычного пользователя.${NC}" >&2
     exit 1
 fi
 
@@ -57,10 +74,16 @@ run_as_user() {
     fi
 }
 
-if pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; then
-    echo -e "${RED}Ошибка: пакетный менеджер DNF сейчас занят другим процессом. Дождитесь завершения и повторите.${NC}" >&2
-    exit 1
-fi
+dnf_wait=0
+while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
+    if [[ $dnf_wait -ge 30 ]]; then
+        echo -e "${RED}Ошибка: пакетный менеджер DNF занят более 30 сек. Дождитесь завершения и повторите.${NC}" >&2
+        exit 1
+    fi
+    echo -e "${YELLOW}Ожидание освобождения пакетного менеджера DNF5 (${dnf_wait}/30с)...${NC}"
+    sleep 3
+    dnf_wait=$((dnf_wait + 3))
+done
 
 LATEST_INSTALLED_KERNEL=$(rpm -q --last kernel-core 2>/dev/null | head -n 1 | awk '{print $1}' | sed 's/^kernel-core-//' || true)
 RUNNING_KERNEL=$(uname -r)
@@ -80,7 +103,7 @@ echo -e "${CYAN}================================================================
 
 STEP="установка сборочных зависимостей"
 echo -e "\n${YELLOW}[1/3] Установка зависимостей для сборки модуля ядра linuwu_sense (${RUNNING_KERNEL})...${NC}"
-sudo dnf install -y "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
+sudo dnf install -y kernel-devel "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
 
 STEP="поиск локального архива DAMX"
 echo -e "\n${YELLOW}[2/3] Поиск архива DAMX-*.tar.xz в папке Документы...${NC}"
@@ -138,12 +161,11 @@ if command -v dkms >/dev/null 2>&1; then
     done
 fi
 
-# Патч совместимости с ядрами, где strncpy удалён/заменён на strscpy
+# Патч совместимости с ядрами, где strncpy заменён на strscpy
 if grep -rq "strscpy(" "/lib/modules/${RUNNING_KERNEL}/build/include/linux/string.h" 2>/dev/null; then
-    find "$WORK_DAMX" -name "linuwu_sense.c" -exec sed -i 's/\bstrncpy(/strscpy(/g' {} +
+    find "$WORK_DAMX" \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/\bstrncpy(/strscpy(/g' {} +
 fi
 
-# Ищем установщик предпочтительно внутри распакованного каталога проекта DAMX
 DAMX_ROOT="$(find "$WORK_DAMX" -mindepth 1 -maxdepth 2 -type d \( -iname "*damx*" -o -iname "*acer*manager*" \) | head -n 1 || true)"
 SEARCH_ROOT="${DAMX_ROOT:-$WORK_DAMX}"
 
@@ -159,7 +181,10 @@ fi
 
 chmod +x "$INSTALL_SCRIPT"
 cd "$(dirname "$INSTALL_SCRIPT")"
-sudo ./"$(basename "$INSTALL_SCRIPT")" </dev/tty
+if ! sudo ./"$(basename "$INSTALL_SCRIPT")" </dev/tty; then
+    echo -e "${RED}Ошибка: внутренний установщик DAMX завершился с ошибкой.${NC}" >&2
+    exit 1
+fi
 
 LINUWU_DIR=$(find "$WORK_DAMX" -name "linuwu_sense.c" -exec dirname {} \; | head -n 1 || true)
 if [[ -n "$LINUWU_DIR" && -f "$LINUWU_DIR/Makefile" ]]; then
@@ -207,6 +232,13 @@ RemainAfterExit=yes
 WantedBy=sysinit.target
 EOF
 
+    sudo mkdir -p /etc/systemd/system/damx-daemon.service.d
+    sudo tee /etc/systemd/system/damx-daemon.service.d/wait-module.conf > /dev/null << 'EOF'
+[Unit]
+Wants=linuwu-sense-rebuild.service
+After=linuwu-sense-rebuild.service
+EOF
+
     sudo systemctl daemon-reload
     sudo systemctl enable linuwu-sense-rebuild.service
 fi
@@ -218,9 +250,58 @@ if [[ "$LOCAL_ARCHIVE" != "$DEST_ARCHIVE" ]]; then
     echo -e "${CYAN}Архив перемещён в ${ARCHIVE_STORE} для последующей пересборки при обновлении ядра.${NC}"
 fi
 
+graceful_reboot() {
+    local target_user="${TARGET_USER:-${SUDO_USER:-$USER}}"
+    local target_uid=""
+    target_uid="$(id -u "$target_user" 2>/dev/null || true)"
+
+    if [[ -n "$target_uid" && "$target_user" != "root" && -S "/run/user/${target_uid}/bus" ]] && command -v qdbus6 >/dev/null 2>&1; then
+        local dbus_addr="unix:path=/run/user/${target_uid}/bus"
+        if [[ "$(id -un)" == "$target_user" ]]; then
+            if XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
+                sleep 30
+            fi
+        elif command -v runuser >/dev/null 2>&1; then
+            if runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
+                sleep 30
+            fi
+        fi
+    fi
+
+    systemctl reboot 2>/dev/null || sudo reboot
+}
+
+prompt_reboot_timer() {
+    local timeout=15
+    local reply=""
+    local discard=""
+
+    read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
+
+    echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для возврата в меню): ${NC}"
+    if read -t "$timeout" -r reply </dev/tty; then
+        if [[ "$reply" =~ ^[NnНн]$ ]]; then
+            echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
+            return 0
+        fi
+    else
+        echo ""
+    fi
+
+    if [[ -n "$SUDO_PID" ]]; then
+        kill "$SUDO_PID" 2>/dev/null || true
+        SUDO_PID=""
+    fi
+    echo -e "${GREEN}Выполняется перезагрузка ноутбука...${NC}"
+    graceful_reboot
+}
+
 FINISHED=1
 echo -e "\n${GREEN}======================================================================${NC}"
 echo -e "${GREEN}  DIV ACER MANAGER MAX (DAMX) УСПЕШНО УСТАНОВЛЕН!                     ${NC}"
 echo -e "${CYAN}  Подсказка: клавишу Nitro для запуска команды DAMX назначьте сами в  ${NC}"
 echo -e "${CYAN}  Параметры системы KDE -> Клавиатура -> Комбинации клавиш.           ${NC}"
 echo -e "${GREEN}======================================================================${NC}"
+prompt_reboot_timer

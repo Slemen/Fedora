@@ -43,6 +43,18 @@ resolve_target_user() {
 
 TARGET_USER="$(resolve_target_user)"
 
+run_as_user() {
+    if [[ "$(id -un)" == "$TARGET_USER" ]]; then
+        "$@"
+    elif command -v runuser >/dev/null 2>&1; then
+        runuser -u "$TARGET_USER" -- "$@"
+    elif command -v su >/dev/null 2>&1; then
+        su -s /bin/bash "$TARGET_USER" -c "$(printf "%q " "$@")"
+    else
+        sudo -u "$TARGET_USER" "$@"
+    fi
+}
+
 repeat_char() {
     local ch="$1"
     local count="$2"
@@ -159,6 +171,10 @@ configure_locale_and_timezone() {
 
     sudo dnf install -y glibc-langpack-uk >/dev/null 2>&1 || true
 
+    if [[ -f /etc/locale.conf ]]; then
+        sudo sed -i '/^LC_TIME=/d' /etc/locale.conf
+    fi
+
     sudo localectl set-locale \
         LANG="ru_RU.UTF-8" \
         LC_NUMERIC="uk_UA.UTF-8" \
@@ -171,8 +187,8 @@ configure_locale_and_timezone() {
 
     sudo timedatectl set-timezone "Europe/Kyiv"
 
-    mkdir -p "$target_home/.config"
-    cat <<'EOF' > "$target_home/.config/plasma-localerc"
+    run_as_user mkdir -p "$target_home/.config"
+    run_as_user tee "$target_home/.config/plasma-localerc" >/dev/null <<'EOF'
 [Formats]
 LANG=ru_RU.UTF-8
 LC_NUMERIC=uk_UA.UTF-8
@@ -187,7 +203,7 @@ LC_MEASUREMENT=uk_UA.UTF-8
 LANGUAGE=ru:uk:en_US
 EOF
 
-    rm -f "$target_home/.config/plasma-locale-settings.sh"
+    run_as_user rm -f "$target_home/.config/plasma-locale-settings.sh"
     if id "$target_user" >/dev/null 2>&1; then
         sudo chown "$target_user:$target_group" "$target_home/.config" "$target_home/.config/plasma-localerc"
     fi
@@ -211,7 +227,7 @@ if not desired:
     sys.exit(0)
 
 text = cfg_path.read_text(encoding="utf-8")
-match = re.search(r'(?m)^ALLOW_USERS="([^"]*)"', text)
+match = re.search(r'(?m)^\s*ALLOW_USERS\s*=\s*"([^"]*)"', text)
 current = []
 if match:
     current = [u.strip() for u in match.group(1).split(",") if u.strip() and u.strip() != "root"]
@@ -220,13 +236,18 @@ merged = list(dict.fromkeys(current + desired))
 new_line = f'ALLOW_USERS="{",".join(merged)}"'
 
 if match:
-    text = re.sub(r'(?m)^ALLOW_USERS="[^"]*"', new_line, text, count=1)
+    text = re.sub(r'(?m)^\s*ALLOW_USERS\s*=\s*"[^"]*"', new_line, text, count=1)
 else:
     text = text.rstrip() + "\n" + new_line + "\n"
 
 cfg_path.write_text(text, encoding="utf-8")
 PY
 }
+
+if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
+    echo -e "${RED}Ошибка: требуется интерактивный терминал (TTY).${NC}" >&2
+    exit 1
+fi
 
 if [[ $EUID -eq 0 ]]; then
     echo -e "${RED}Ошибка: не запускайте скрипт от имени root (без sudo).${NC}" >&2
@@ -243,18 +264,102 @@ if ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
     exit 1
 fi
 
-if pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; then
-    echo -e "${RED}Ошибка: пакетный менеджер DNF сейчас занят другим процессом. Дождитесь завершения и повторите.${NC}" >&2
-    exit 1
-fi
+dnf_wait=0
+while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
+    if [[ $dnf_wait -ge 30 ]]; then
+        echo -e "${RED}Ошибка: пакетный менеджер DNF занят более 30 сек. Дождитесь завершения и повторите.${NC}" >&2
+        exit 1
+    fi
+    echo -e "${YELLOW}Ожидание освобождения пакетного менеджера DNF5 (${dnf_wait}/30с)...${NC}"
+    sleep 3
+    dnf_wait=$((dnf_wait + 3))
+done
 
 sudo -v
 ( while kill -0 "$PARENT_PID" 2>/dev/null; do sleep 50; sudo -n true 2>/dev/null || exit 0; done ) >/dev/null 2>&1 &
 SUDO_PID=$!
 
+check_ac_power() {
+    local on_ac=0
+    local ps_dir
+    for ps_dir in /sys/class/power_supply/*; do
+        [[ -d "$ps_dir" ]] || continue
+        if [[ -f "$ps_dir/type" && "$(cat "$ps_dir/type" 2>/dev/null)" == "Mains" ]]; then
+            if [[ -f "$ps_dir/online" && "$(cat "$ps_dir/online" 2>/dev/null)" == "1" ]]; then
+                on_ac=1
+                break
+            fi
+        fi
+    done
+
+    if [[ $on_ac -eq 0 ]] && ls /sys/class/power_supply/BAT* >/dev/null 2>&1; then
+        echo -e "${YELLOW}[!] Внимание: ноутбук работает от батареи. Рекомендуется подключить блок питания перед обновлением и сборкой модуля NVIDIA.${NC}"
+    fi
+}
+
+run_inhibited() {
+    if command -v systemd-inhibit >/dev/null 2>&1; then
+        systemd-inhibit --what=idle:sleep:handle-lid-switch \
+            --who="Fedora Nitro Setup" \
+            --why="System update and NVIDIA kernel module build" \
+            --mode=block "$@"
+    else
+        "$@"
+    fi
+}
+
+graceful_reboot() {
+    local target_user="${TARGET_USER:-${SUDO_USER:-$USER}}"
+    local target_uid=""
+    target_uid="$(id -u "$target_user" 2>/dev/null || true)"
+
+    if [[ -n "$target_uid" && "$target_user" != "root" && -S "/run/user/${target_uid}/bus" ]] && command -v qdbus6 >/dev/null 2>&1; then
+        local dbus_addr="unix:path=/run/user/${target_uid}/bus"
+        if [[ "$(id -un)" == "$target_user" ]]; then
+            if XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
+                sleep 30
+            fi
+        elif command -v runuser >/dev/null 2>&1; then
+            if runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
+                sleep 30
+            fi
+        fi
+    fi
+
+    systemctl reboot 2>/dev/null || sudo reboot
+}
+
+prompt_reboot_timer() {
+    local timeout=15
+    local reply=""
+    local discard=""
+
+    read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
+
+    echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для возврата в меню): ${NC}"
+    if read -t "$timeout" -r reply </dev/tty; then
+        if [[ "$reply" =~ ^[NnНн]$ ]]; then
+            echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
+            return 0
+        fi
+    else
+        echo ""
+    fi
+
+    if [[ -n "$SUDO_PID" ]]; then
+        kill "$SUDO_PID" 2>/dev/null || true
+        SUDO_PID=""
+    fi
+    echo -e "${GREEN}Выполняется перезагрузка ноутбука...${NC}"
+    graceful_reboot
+}
+
 echo -e "${CYAN}======================================================================${NC}"
 echo -e "${CYAN}  ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, NVIDIA И ТВИКИ (ACER NITRO V15-51)       ${NC}"
 echo -e "${CYAN}======================================================================${NC}"
+check_ac_power
 
 STEP="настройка DNF5"
 echo -e "\n${YELLOW}[1/8] Настройка пакетного менеджера DNF5 ([main], defaultyes, IPv4, 5 потоков)...${NC}"
@@ -292,11 +397,22 @@ sudo dnf install -y \
     "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VER}.noarch.rpm" \
     "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VER}.noarch.rpm"
 sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1 || true
+for repo_id in rpmfusion-free rpmfusion-free-updates rpmfusion-nonfree rpmfusion-nonfree-updates; do
+    if dnf repolist --all 2>/dev/null | awk '{print $1}' | grep -qx "$repo_id"; then
+        sudo dnf config-manager setopt "${repo_id}.enabled=1" || true
+    fi
+done
+
+for rawhide_repo in rpmfusion-free-rawhide rpmfusion-nonfree-rawhide; do
+    if dnf repolist --all 2>/dev/null | awk '{print $1}' | grep -qx "$rawhide_repo"; then
+        sudo dnf config-manager setopt "${rawhide_repo}.enabled=0" || true
+    fi
+done
 
 STEP="обновление системы, локаль/часовой пояс и настройка Btrfs Assistant + Snapper"
 echo -e "\n${YELLOW}[3/8] Настройка локали/часового пояса, обновление системы и Snapper...${NC}"
 configure_locale_and_timezone
-sudo dnf upgrade -y --refresh
+run_inhibited sudo dnf upgrade -y --refresh
 sudo systemctl daemon-reload
 sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions
 
@@ -316,7 +432,7 @@ EOF
 
 STEP="установка графического стека NVIDIA, Vulkan и Intel Media Driver"
 echo -e "\n${YELLOW}[4/8] Установка драйвера NVIDIA, CUDA, Vulkan и intel-media-driver...${NC}"
-sudo dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader intel-media-driver
+run_inhibited sudo dnf install -y kernel-devel akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader intel-media-driver
 wait_nvidia_akmod
 
 STEP="применение ядерных твиков sysctl, CAKE + BBR и отключение энергосбережения Wi-Fi"
@@ -384,13 +500,11 @@ install iTCO_vendor_support /bin/true
 EOF
 sudo modprobe -r iTCO_wdt iTCO_vendor_support 2>/dev/null || true
 
-CURRENT_KARGS=$(sudo grubby --info=DEFAULT | awk -F= '/^args=/{print $2}')
-if [[ "$CURRENT_KARGS" != *"iTCO_wdt"* ]]; then
-    sudo grubby --update-kernel=ALL --args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
-fi
+sudo grubby --update-kernel=ALL --args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
 
 FINISHED=1
 echo -e "\n${GREEN}======================================================================${NC}"
 echo -e "${GREEN}  ЭТАП 1 ЗАВЕРШЁН! Модуль NVIDIA проверен — перед запуском Этапа 2   ${NC}"
-echo -e "${GREEN}  обязательно ПЕРЕЗАГРУЗИТЕ ноутбук (пункт 5 в меню).                 ${NC}"
+echo -e "${GREEN}  необходима перезагрузка ноутбука.                                  ${NC}"
 echo -e "${GREEN}======================================================================${NC}"
+prompt_reboot_timer

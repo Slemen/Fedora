@@ -32,9 +32,26 @@ on_exit() {
 }
 trap on_exit EXIT
 
-TARGET_USER="${SUDO_USER:-$USER}"
-if [[ "$TARGET_USER" == "root" ]]; then
-    echo -e "${RED}Ошибка: не запускайте скрипт из чистого root-сеанса (используйте обычного пользователя).${NC}" >&2
+resolve_target_user() {
+    local candidate="${SUDO_USER:-$USER}"
+    if [[ "$candidate" == "root" ]]; then
+        local login_user
+        login_user="$(logname 2>/dev/null || true)"
+        if [[ -n "$login_user" && "$login_user" != "root" ]]; then
+            candidate="$login_user"
+        fi
+    fi
+    printf '%s' "$candidate"
+}
+
+if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
+    echo -e "${RED}Ошибка: требуется интерактивный терминал (TTY).${NC}" >&2
+    exit 1
+fi
+
+TARGET_USER="$(resolve_target_user)"
+if [[ "$TARGET_USER" == "root" ]] || ! id "$TARGET_USER" >/dev/null 2>&1; then
+    echo -e "${RED}Ошибка: не запускайте скрипт от имени root или без корректного обычного пользователя.${NC}" >&2
     exit 1
 fi
 
@@ -61,10 +78,16 @@ if ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
     exit 1
 fi
 
-if pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; then
-    echo -e "${RED}Ошибка: пакетный менеджер DNF сейчас занят другим процессом. Дождитесь завершения и повторите.${NC}" >&2
-    exit 1
-fi
+dnf_wait=0
+while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
+    if [[ $dnf_wait -ge 30 ]]; then
+        echo -e "${RED}Ошибка: пакетный менеджер DNF занят более 30 сек. Дождитесь завершения и повторите.${NC}" >&2
+        exit 1
+    fi
+    echo -e "${YELLOW}Ожидание освобождения пакетного менеджера DNF5 (${dnf_wait}/30с)...${NC}"
+    sleep 3
+    dnf_wait=$((dnf_wait + 3))
+done
 
 sudo -v
 ( while kill -0 "$PARENT_PID" 2>/dev/null; do sleep 50; sudo -n true 2>/dev/null || exit 0; done ) >/dev/null 2>&1 &
@@ -81,16 +104,21 @@ if rpm -q ffmpeg-free >/dev/null 2>&1; then
 else
     sudo dnf install -y ffmpeg
 fi
-sudo dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly libva-nvidia-driver
+sudo dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav libva-nvidia-driver libfreeaptx libldac fdk-aac
 
 STEP="установка Steam, GameMode, утилит и словаря"
 echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, Fish, Git, Kate, ADB и Hunspell-RU...${NC}"
-sudo dnf install -y steam gamemode fish nano-default-editor unzip git kate android-tools hunspell-ru
+sudo dnf install -y steam steam-devices gamemode fish nano-default-editor unzip git kate android-tools hunspell-ru
 sudo usermod -aG gamemode "$TARGET_USER"
 
 STEP="настройка звука PipeWire и враппера nvgame"
 echo -e "\n${YELLOW}[3/5] Настройка PipeWire, исключения Steam в Baloo и nvgame...${NC}"
 run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache"
+
+if command -v flatpak >/dev/null 2>&1; then
+    sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+fi
+
 
 run_as_user tee "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" > /dev/null << 'EOF'
 context.properties = {
@@ -167,7 +195,7 @@ echo -e "\n${YELLOW}[4/5] Установка Starship, JetBrainsMono Nerd Font �
 if ! command -v starship >/dev/null 2>&1; then
     echo ">>> Установка Starship из релизов GitHub..."
     TMP_TAR="$(mktemp --suffix=.tar.gz)"
-    curl -fsSL --retry 3 "https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP_TAR"
+    curl -fL --progress-bar --connect-timeout 10 --speed-limit 10240 --speed-time 15 --max-time 180 --retry 3 --retry-delay 2 "https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP_TAR"
     tar -tzf "$TMP_TAR" >/dev/null
     sudo tar -xzf "$TMP_TAR" -C /usr/local/bin starship
     sudo chmod +x /usr/local/bin/starship
@@ -182,9 +210,10 @@ echo ">>> Установка JetBrainsMono Nerd Font из релизов GitHub.
 FONT_DIR="$USER_HOME/.local/share/fonts/JetBrainsMonoNerd"
 run_as_user mkdir -p "$FONT_DIR"
 
-if [[ -z "$(find "$FONT_DIR" -maxdepth 1 -name "JetBrainsMonoNerdFont-*.ttf" 2>/dev/null)" ]]; then
+FONTS_FAMILIES="$(run_as_user fc-list : family 2>/dev/null || true)"
+if [[ -z "$(find "$FONT_DIR" -maxdepth 1 -name "JetBrainsMonoNerdFont-*.ttf" 2>/dev/null)" ]] || ! grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_FAMILIES"; then
     TMP_ZIP="$(mktemp --suffix=.zip)"
-    curl -fsSL --retry 3 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o "$TMP_ZIP"
+    curl -fL --progress-bar --connect-timeout 10 --speed-limit 10240 --speed-time 15 --max-time 180 --retry 3 --retry-delay 2 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o "$TMP_ZIP"
     unzip -t "$TMP_ZIP" >/dev/null
     run_as_user unzip -qo "$TMP_ZIP" -d "$FONT_DIR" "*.ttf"
     rm -f "$TMP_ZIP"
@@ -386,7 +415,56 @@ if [[ -x "$FISH_BIN" ]]; then
     sudo usermod -s "$FISH_BIN" "$TARGET_USER"
 fi
 
+graceful_reboot() {
+    local target_user="${TARGET_USER:-${SUDO_USER:-$USER}}"
+    local target_uid=""
+    target_uid="$(id -u "$target_user" 2>/dev/null || true)"
+
+    if [[ -n "$target_uid" && "$target_user" != "root" && -S "/run/user/${target_uid}/bus" ]] && command -v qdbus6 >/dev/null 2>&1; then
+        local dbus_addr="unix:path=/run/user/${target_uid}/bus"
+        if [[ "$(id -un)" == "$target_user" ]]; then
+            if XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
+                sleep 30
+            fi
+        elif command -v runuser >/dev/null 2>&1; then
+            if runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
+                sleep 30
+            fi
+        fi
+    fi
+
+    systemctl reboot 2>/dev/null || sudo reboot
+}
+
+prompt_reboot_timer() {
+    local timeout=15
+    local reply=""
+    local discard=""
+
+    read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
+
+    echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для возврата в меню): ${NC}"
+    if read -t "$timeout" -r reply </dev/tty; then
+        if [[ "$reply" =~ ^[NnНн]$ ]]; then
+            echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
+            return 0
+        fi
+    else
+        echo ""
+    fi
+
+    if [[ -n "$SUDO_PID" ]]; then
+        kill "$SUDO_PID" 2>/dev/null || true
+        SUDO_PID=""
+    fi
+    echo -e "${GREEN}Выполняется перезагрузка ноутбука...${NC}"
+    graceful_reboot
+}
+
 FINISHED=1
 echo -e "\n${GREEN}======================================================================${NC}"
-echo -e "${GREEN}  ЭТАП 2 ЗАВЕРШЁН! Выполните перезагрузку перед запуском Этапа 3.     ${NC}"
+echo -e "${GREEN}  ЭТАП 2 ЗАВЕРШЁН! Перед запуском Этапа 3 необходима перезагрузка.    ${NC}"
 echo -e "${GREEN}======================================================================${NC}"
+prompt_reboot_timer

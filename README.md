@@ -28,7 +28,7 @@
 ## Быстрый запуск на чистой системе
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
+curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
 ```
 
 ---
@@ -50,29 +50,30 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/main/install.sh -o /t
   - Доступ к устройству синхронизации `/dev/ntsync` для Wine/Proton
 - [ ] **1.7.** Ограничение размера логов `systemd-journald` до 150 МБ.
 - [ ] **1.8.** Надёжная блокировка аппаратного таймера `iTCO_wdt` (`modprobe.d`, немедленная выгрузка модуля и `grubby`).
-- [ ] **1.9.** **Обязательная перезагрузка** (пункт 5 в меню со шкалой обратного отсчёта) и создание первого эталонного снимка в **Btrfs Assistant** (вкладка Snapper → New).
+- [ ] **1.9.** **Перезагрузка** (автоматически через 15 сек по завершении этапа или вручную через пункт 5 меню) и создание первого эталонного снимка в **Btrfs Assistant** (вкладка Snapper → New).
 
 ---
 
 ### Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал (`02_software_and_env.sh`)
 
-- [ ] **2.1.** Проверка сети (`fedoraproject.org`), замена `ffmpeg-free` на полный `ffmpeg`, установка кодеков GStreamer и драйвера `libva-nvidia-driver`.
-- [ ] **2.2.** Установка чистого Steam, GameMode (с добавлением пользователя в группу `gamemode`), базовых утилит (`fish`, `git`, `kate`, `android-tools`, `unzip`) и словаря `hunspell-ru`.
-- [ ] **2.3.** Настройка частоты дискретизации PipeWire (`default.clock.rate = 48000` на динамическом буфере без принудительного `min-quantum`) и исключение каталога `~/.local/share/Steam` из индексатора файлов KDE Baloo (с сохранением уже существующих исключённых папок).
+- [ ] **2.1.** Проверка сети (`fedoraproject.org`), замена `ffmpeg-free` на полный `ffmpeg`, установка кодеков GStreamer, Bluetooth-кодеков (`libfreeaptx`, `libldac`, `fdk-aac`) и драйвера `libva-nvidia-driver`.
+- [ ] **2.2.** Установка чистого Steam (`steam` и `steam-devices`), GameMode (с добавлением пользователя в группу `gamemode`), базовых утилит (`fish`, `git`, `kate`, `android-tools`, `unzip`) и словаря `hunspell-ru`.
+- [ ] **2.3.** Подключение системного репозитория Flathub, настройка частоты дискретизации PipeWire (`default.clock.rate = 48000` на динамическом буфере без принудительного `min-quantum`) и исключение каталога `~/.local/share/Steam` из индексатора файлов KDE Baloo (с сохранением уже существующих исключённых папок).
 - [ ] **2.4.** Создание враппера `/usr/local/bin/nvgame`:
   - Дискретная карта NVIDIA + `gamemoderun`
   - Кэш шейдеров NVIDIA (10 ГБ) и `DXVK_STATE_CACHE=1` без автоочистки
   - *Параметры запуска игры в Steam:* `nvgame %command%`
 - [ ] **2.5.** Прямая установка Starship и шрифта JetBrainsMono Nerd Font (`10pt`) из официальных релизов GitHub (с проверкой целостности архивов и автоочисткой временных файлов), настройка Fish (алиасы `upd`, `clean`, `gpuinfo`; индикатор времени выполнения команд в минутах и секундах слева перед промптом), смена оболочки пользователя на `/usr/bin/fish` через `usermod`, настройка Konsole (профиль `Fish` + схема `Newbl1nk`) и Nano.
-- [ ] **2.6.** **Обязательная перезагрузка** перед Этапом 3.
+- [ ] **2.6.** **Перезагрузка** (15-секундный таймер по завершении этапа или пункт 5 меню) перед Этапом 3.
 
 ---
 
 ### Этап 3: Управление ноутбуком Acer Nitro V15-51 (`03_install_damx.sh`)
 
-- [ ] **3.1.** Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка `kernel-devel-$(uname -r)` и компиляция `linuwu_sense` (с патчем `strncpy` -> `strscpy` для совместимости со свежими ядрами).
+- [ ] **3.1.** Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка `kernel-devel` и `kernel-devel-$(uname -r)` и компиляция `linuwu_sense` (с патчем `strncpy` -> `strscpy` для совместимости со свежими ядрами).
 - [ ] **3.2.** Поиск локального архива `DAMX-*.tar.xz` в `~/Документы` или `~/Documents` (с резервным поиском в `damx-archives`), установка, сохранение пропатченных исходников в `/usr/src/linuwu-sense`, создание каталога `/usr/local/libexec`, включение сервиса `linuwu-sense-rebuild.service` для автоматической пересборки `linuwu_sense` при загрузке нового ядра и перенос архива в каталог `damx-archives`.
 - [ ] **3.3.** Ручная привязка кнопки Nitro на команду `DAMX` в настройках KDE Plasma.
+- [ ] **3.4.** **Перезагрузка** (15-секундный таймер по завершении этапа или пункт 5 меню) перед Этапом 4 (финальной диагностикой).
 
 ---
 
