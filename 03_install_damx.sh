@@ -15,6 +15,7 @@ NC='\033[0m'
 
 STEP="подготовка"
 FINISHED=0
+START_TS=$SECONDS
 SUDO_PID=""
 PARENT_PID=$$
 WORK_DAMX="/tmp/damx_install"
@@ -105,17 +106,20 @@ STEP="установка сборочных зависимостей"
 echo -e "\n${YELLOW}[1/3] Установка зависимостей для сборки модуля ядра linuwu_sense (${RUNNING_KERNEL})...${NC}"
 sudo dnf install -y kernel-devel "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
 
-STEP="поиск локального архива DAMX"
-echo -e "\n${YELLOW}[2/3] Поиск архива DAMX-*.tar.xz в папке Документы...${NC}"
+STEP="поиск или автозагрузка архива DAMX"
+echo -e "\n${YELLOW}[2/3] Поиск локального архива DAMX-*.tar.xz или автозагрузка с GitHub...${NC}"
 rm -rf "$WORK_DAMX"
 mkdir -p "$WORK_DAMX"
 
 if [[ -d "$USER_HOME/Документы" ]]; then
     ARCHIVE_STORE="$USER_HOME/Документы/damx-archives"
+    DOWNLOAD_DIR="$USER_HOME/Документы"
 elif [[ -d "$USER_HOME/Documents" ]]; then
     ARCHIVE_STORE="$USER_HOME/Documents/damx-archives"
+    DOWNLOAD_DIR="$USER_HOME/Documents"
 else
     ARCHIVE_STORE="$USER_HOME/Документы/damx-archives"
+    DOWNLOAD_DIR="$USER_HOME/Документы"
 fi
 
 SEARCH_DIRS=()
@@ -128,6 +132,48 @@ if [[ ${#SEARCH_DIRS[@]} -gt 0 ]]; then
 fi
 
 if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
+    echo -e "${CYAN}Новый архив в ${DOWNLOAD_DIR} не найден. Пробуем скачать свежий релиз DAMX через GitHub API...${NC}"
+    API_JSON="$(curl -fsSL --connect-timeout 10 --max-time 20 -H "Accept: application/vnd.github+json" \
+        "https://api.github.com/repos/PXDiv/Div-Acer-Manager-Max/releases/latest" 2>/dev/null || true)"
+
+    DOWNLOAD_URL=""
+    ASSET_NAME=""
+    RELEASE_TAG=""
+    if [[ -n "$API_JSON" ]]; then
+        read -r RELEASE_TAG ASSET_NAME DOWNLOAD_URL < <(python3 -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+    tag = data.get("tag_name", "latest") or "latest"
+    for asset in data.get("assets", []):
+        name = asset.get("name", "")
+        url = asset.get("browser_download_url", "")
+        if name.startswith("DAMX-") and name.endswith(".tar.xz") and url:
+            print(tag, name, url)
+            break
+except Exception:
+    pass
+' <<< "$API_JSON" || true)
+    fi
+
+    if [[ -n "$DOWNLOAD_URL" && -n "$ASSET_NAME" ]]; then
+        run_as_user mkdir -p "$DOWNLOAD_DIR"
+        CANDIDATE_FILE="${DOWNLOAD_DIR}/${ASSET_NAME}"
+        echo -e "${CYAN}Загрузка релиза DAMX ${RELEASE_TAG:-latest} (${ASSET_NAME})...${NC}"
+        if run_as_user curl -fL --progress-bar --connect-timeout 10 --speed-limit 10240 --speed-time 15 --max-time 180 --retry 2 \
+            "$DOWNLOAD_URL" -o "$CANDIDATE_FILE" && xz -t "$CANDIDATE_FILE" >/dev/null 2>&1; then
+            LOCAL_ARCHIVE="$CANDIDATE_FILE"
+            echo -e "${GREEN}Архив успешно загружен: ${LOCAL_ARCHIVE}${NC}"
+        else
+            rm -f "$CANDIDATE_FILE"
+            echo -e "${YELLOW}[!] Не удалось скачать или проверить архив с GitHub. Переход на локальный поиск...${NC}"
+        fi
+    else
+        echo -e "${YELLOW}[!] GitHub API недоступен или сработал лимит запросов. Переход на локальный поиск...${NC}"
+    fi
+fi
+
+if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
     STORE_DIRS=()
     [[ -d "$USER_HOME/Документы/damx-archives" ]] && STORE_DIRS+=("$USER_HOME/Документы/damx-archives")
     [[ -d "$USER_HOME/Documents/damx-archives" ]] && STORE_DIRS+=("$USER_HOME/Documents/damx-archives")
@@ -137,13 +183,13 @@ if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
 fi
 
 if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
-    echo -e "${RED}Архив DAMX-*.tar.xz не найден в ${USER_HOME}/Документы (или ${USER_HOME}/Documents).${NC}" >&2
+    echo -e "${RED}Архив DAMX-*.tar.xz не найден ни на GitHub, ни в ${USER_HOME}/Документы.${NC}" >&2
     echo -e "${YELLOW}Скачайте архив вручную из официального репозитория PXDiv / Div-Acer-Manager-Max (раздел Releases на GitHub).${NC}" >&2
     echo -e "${YELLOW}Положите скачанный файл в папку ${USER_HOME}/Документы и запустите Этап 3 снова.${NC}" >&2
     exit 1
 fi
 
-echo -e "${GREEN}Найден локальный архив: ${LOCAL_ARCHIVE}${NC}"
+echo -e "${GREEN}Используется архив: ${LOCAL_ARCHIVE}${NC}"
 cp "$LOCAL_ARCHIVE" "$WORK_DAMX/damx.tar.xz"
 
 if ! xz -t "$WORK_DAMX/damx.tar.xz" >/dev/null 2>&1; then
@@ -163,7 +209,7 @@ fi
 
 # Патч совместимости с ядрами, где strncpy заменён на strscpy
 if grep -rq "strscpy(" "/lib/modules/${RUNNING_KERNEL}/build/include/linux/string.h" 2>/dev/null; then
-    find "$WORK_DAMX" \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/\bstrncpy(/strscpy(/g' {} +
+    find "$WORK_DAMX" -path "*/linuwu*" \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/\bstrncpy(/strscpy(/g' {} +
 fi
 
 DAMX_ROOT="$(find "$WORK_DAMX" -mindepth 1 -maxdepth 2 -type d \( -iname "*damx*" -o -iname "*acer*manager*" \) | head -n 1 || true)"
@@ -212,6 +258,7 @@ fi
 modprobe linuwu_sense 2>/dev/null || true
 EOF
     sudo chmod +x /usr/local/libexec/linuwu-sense-rebuild.sh
+    command -v restorecon >/dev/null 2>&1 && sudo restorecon -RF /usr/src/linuwu-sense /usr/local/libexec/linuwu-sense-rebuild.sh || true
 
     sudo tee /etc/systemd/system/linuwu-sense-rebuild.service > /dev/null << 'EOF'
 [Unit]
@@ -246,7 +293,11 @@ fi
 run_as_user mkdir -p "$ARCHIVE_STORE"
 DEST_ARCHIVE="$ARCHIVE_STORE/$(basename "$LOCAL_ARCHIVE")"
 if [[ "$LOCAL_ARCHIVE" != "$DEST_ARCHIVE" ]]; then
-    run_as_user mv -f "$LOCAL_ARCHIVE" "$DEST_ARCHIVE"
+    if mv -f "$LOCAL_ARCHIVE" "$DEST_ARCHIVE" 2>/dev/null; then
+        chown "$TARGET_USER:$(id -gn "$TARGET_USER")" "$DEST_ARCHIVE" 2>/dev/null || true
+    else
+        run_as_user mv -f "$LOCAL_ARCHIVE" "$DEST_ARCHIVE"
+    fi
     echo -e "${CYAN}Архив перемещён в ${ARCHIVE_STORE} для последующей пересборки при обновлении ядра.${NC}"
 fi
 
@@ -258,19 +309,15 @@ graceful_reboot() {
     if [[ -n "$target_uid" && "$target_user" != "root" && -S "/run/user/${target_uid}/bus" ]] && command -v qdbus6 >/dev/null 2>&1; then
         local dbus_addr="unix:path=/run/user/${target_uid}/bus"
         if [[ "$(id -un)" == "$target_user" ]]; then
-            if XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
-               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
-                sleep 30
-            fi
+            XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+                qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1 && sleep 20 || true
         elif command -v runuser >/dev/null 2>&1; then
-            if runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
-               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
-                sleep 30
-            fi
+            runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+                qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1 && sleep 20 || true
         fi
     fi
 
-    systemctl reboot 2>/dev/null || sudo reboot
+    systemctl reboot 2>/dev/null || sudo -n reboot 2>/dev/null || sudo reboot
 }
 
 prompt_reboot_timer() {
@@ -281,7 +328,7 @@ prompt_reboot_timer() {
     read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
 
     echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для возврата в меню): ${NC}"
-    if read -t "$timeout" -r reply </dev/tty; then
+    if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
         if [[ "$reply" =~ ^[NnНн]$ ]]; then
             echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
             return 0
@@ -290,18 +337,25 @@ prompt_reboot_timer() {
         echo ""
     fi
 
-    if [[ -n "$SUDO_PID" ]]; then
-        kill "$SUDO_PID" 2>/dev/null || true
-        SUDO_PID=""
-    fi
     echo -e "${GREEN}Выполняется перезагрузка ноутбука...${NC}"
     graceful_reboot
 }
 
 FINISHED=1
+ELAPSED_SEC=$(( SECONDS - START_TS ))
+ELAPSED_M=$(( ELAPSED_SEC / 60 ))
+ELAPSED_S=$(( ELAPSED_SEC % 60 ))
+SENSE_STATE="не загружен"
+lsmod | grep -q "^linuwu_sense" && SENSE_STATE="загружен в ядро"
+REBUILD_STATE="отключён"
+systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null && REBUILD_STATE="включён"
 echo -e "\n${GREEN}======================================================================${NC}"
 echo -e "${GREEN}  DIV ACER MANAGER MAX (DAMX) УСПЕШНО УСТАНОВЛЕН!                     ${NC}"
 echo -e "${CYAN}  Подсказка: клавишу Nitro для запуска команды DAMX назначьте сами в  ${NC}"
 echo -e "${CYAN}  Параметры системы KDE -> Клавиатура -> Комбинации клавиш.           ${NC}"
 echo -e "${GREEN}======================================================================${NC}"
+echo -e "${CYAN}  Сводка Этапа 3:${NC}"
+echo -e "    • Время выполнения : ${ELAPSED_M}м ${ELAPSED_S}с"
+echo -e "    • Модуль ядра      : linuwu_sense (${SENSE_STATE}) | автопересборка: ${REBUILD_STATE}"
+echo -e "    • Архив DAMX       : ${DEST_ARCHIVE:-$ARCHIVE_STORE}"
 prompt_reboot_timer

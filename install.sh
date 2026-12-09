@@ -77,15 +77,11 @@ graceful_reboot() {
     if [[ -n "$target_uid" && "$target_user" != "root" && -S "/run/user/${target_uid}/bus" ]] && command -v qdbus6 >/dev/null 2>&1; then
         local dbus_addr="unix:path=/run/user/${target_uid}/bus"
         if [[ "$(id -un)" == "$target_user" ]]; then
-            if XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
-               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
-                sleep 30
-            fi
+            XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+                qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1 && sleep 20 || true
         elif command -v runuser >/dev/null 2>&1; then
-            if runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
-               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
-                sleep 30
-            fi
+            runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+                qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1 && sleep 20 || true
         fi
     fi
 
@@ -140,36 +136,118 @@ wait_for_menu_return() {
     read -rp "Нажмите Enter для возврата в меню..." </dev/tty
 }
 
+get_snapper_info() {
+    if [[ ! -f /etc/snapper/configs/root ]]; then
+        printf 'не настроен'
+        return 0
+    fi
+    if sudo -n true >/dev/null 2>&1; then
+        local last_line
+        last_line="$(sudo -n snapper -c root list 2>/dev/null | awk -F'|' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {line=$0} END{print line}')"
+        if [[ -n "$last_line" ]]; then
+            local num date_str
+            num="$(awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' <<< "$last_line")"
+            date_str="$(awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $4); print $4}' <<< "$last_line")"
+            printf '#%s (%s)' "$num" "${date_str:-без даты}"
+            return 0
+        fi
+    fi
+    printf 'Snapper: требует sudo'
+}
+
 while true; do
     clear
+    local_user="$(resolve_target_user)"
+    running_kver="$(uname -r)"
+    latest_kver="$(rpm -q --last kernel-core 2>/dev/null | head -n 1 | awk '{print $1}' | sed 's/^kernel-core-//' || true)"
+    latest_kver="${latest_kver:-$running_kver}"
+    fedora_rel="$(rpm -E %fedora 2>/dev/null || echo '?')"
+    free_root="$(df -h / 2>/dev/null | awk 'NR==2 {print $4}' || echo '?')"
+    up_str="$(uptime -p 2>/dev/null | sed 's/^up //' || true)"
+    snap_info="$(get_snapper_info)"
+
+    nvidia_loaded=0
+    lsmod | grep -q "^nvidia" && nvidia_loaded=1
+    akmod_installed=0
+    rpm -q akmod-nvidia >/dev/null 2>&1 && akmod_installed=1
+    s1_files_ok=0
+    if [[ -f /etc/sysctl.d/99-nitro-tweaks.conf ]] &&        [[ -f /etc/snapper/configs/root ]] &&        [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] &&        [[ -f /etc/modprobe.d/watchdog.conf ]]; then
+        s1_files_ok=1
+    fi
+
     S1="[ ]"
-    if rpm -q akmod-nvidia >/dev/null 2>&1 && \
-       [[ -f /etc/sysctl.d/99-nitro-tweaks.conf ]] && \
-       [[ -f /etc/snapper/configs/root ]] && \
-       [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && \
-       [[ -f /etc/modprobe.d/watchdog.conf ]]; then
-        S1="${GREEN}[✓]${NC}"
+    gpu_status="не настроен"
+    if [[ $akmod_installed -eq 1 && $s1_files_ok -eq 1 ]]; then
+        if [[ $nvidia_loaded -eq 1 && "$running_kver" == "$latest_kver" ]]; then
+            S1="${GREEN}[✓]${NC}"
+            gpu_status="NVIDIA загружен"
+        else
+            S1="${YELLOW}[↻]${NC}"
+            if [[ "$running_kver" != "$latest_kver" ]]; then
+                gpu_status="ждёт ребут (ядро ${latest_kver})"
+            else
+                gpu_status="ждёт ребут (модуль NVIDIA)"
+            fi
+        fi
+    elif [[ $akmod_installed -eq 1 || $s1_files_ok -eq 1 ]]; then
+        S1="${YELLOW}[↻]${NC}"
+        gpu_status="частично настроен"
+    fi
+
+    user_shell="$(getent passwd "$local_user" 2>/dev/null | cut -d: -f7 || true)"
+    local_home="$(getent passwd "$local_user" 2>/dev/null | cut -d: -f6 || true)"
+    parent_comm="$(ps -o comm= -p "$PPID" 2>/dev/null | tr -d '[:space:]' || true)"
+    current_shell="${SHELL:-}"
+    s2_bins_ok=0
+    if [[ -x /usr/local/bin/nvgame ]] && command -v fish >/dev/null 2>&1 && command -v gamemoderun >/dev/null 2>&1; then
+        s2_bins_ok=1
     fi
 
     S2="[ ]"
-    if [[ -x /usr/local/bin/nvgame ]] && command -v fish >/dev/null 2>&1 && command -v gamemoderun >/dev/null 2>&1; then
-        S2="${GREEN}[✓]${NC}"
+    if [[ $s2_bins_ok -eq 1 ]]; then
+        if [[ "$user_shell" == "/usr/bin/fish" ]] &&            ( [[ "$current_shell" == "/usr/bin/fish" ]] || [[ "$parent_comm" == "fish" ]] || [[ -f "${local_home:-$HOME}/.local/share/konsole/Fish.profile" ]] ); then
+            S2="${GREEN}[✓]${NC}"
+        else
+            S2="${YELLOW}[↻]${NC}"
+        fi
     fi
 
+    damx_installed=0
+    if command -v DAMX >/dev/null 2>&1 || [[ -x /usr/bin/DAMX ]]; then
+        damx_installed=1
+    fi
+    linuwu_loaded=0
+    lsmod | grep -q "^linuwu_sense" && linuwu_loaded=1
+    linuwu_src_ok=0
+    [[ -d /usr/src/linuwu-sense ]] && linuwu_src_ok=1
+
     S3="[ ]"
-    if (command -v DAMX >/dev/null 2>&1 || [[ -x /usr/bin/DAMX ]]) && lsmod | grep -q "^linuwu_sense"; then
+    sense_status="не установлен"
+    if [[ $damx_installed -eq 1 && $linuwu_loaded -eq 1 ]]; then
         S3="${GREEN}[✓]${NC}"
+        sense_status="linuwu_sense активен"
+    elif [[ $damx_installed -eq 1 && $linuwu_src_ok -eq 1 ]]; then
+        S3="${YELLOW}[↻]${NC}"
+        sense_status="ждёт ребут / загрузку модуля"
+    elif [[ $damx_installed -eq 1 || $linuwu_src_ok -eq 1 ]]; then
+        S3="${YELLOW}[↻]${NC}"
+        sense_status="установлен частично"
     fi
 
     echo -e "${CYAN}======================================================================${NC}"
     echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v60)       ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
+    echo -e "  Система : Fedora ${fedora_rel} | Ядро: ${running_kver} | Свободно на /: ${free_root}${up_str:+ | Uptime: $up_str}"
+    echo -e "  Состояние: ${gpu_status} | ${sense_status} | Снимок: ${snap_info}"
+    echo -e "${CYAN}----------------------------------------------------------------------${NC}"
     echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Btrfs Assistant, NVIDIA, sysctl, Wi-Fi"
     echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал"
     echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Установка Div Acer Manager Max (DAMX — кулеры и батарея)"
     echo -e "  ${GREEN}4)${NC}     Этап 4: Диагностика и проверка системы (16 пунктов)"
     echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук (обязательно после Этапов 1, 2 и 3)"
     echo -e "  ${RED}0)${NC}     Выход"
+    echo -e "${CYAN}----------------------------------------------------------------------${NC}"
+    echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[↻]${NC} нужен ребут/перевход   [ ] не выполнено"
     echo -e "${CYAN}======================================================================${NC}"
     read -rp "Выберите пункт [0-5]: " choice </dev/tty
 

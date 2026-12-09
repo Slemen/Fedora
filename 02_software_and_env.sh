@@ -15,6 +15,7 @@ NC='\033[0m'
 
 STEP="подготовка"
 FINISHED=0
+START_TS=$SECONDS
 SUDO_PID=""
 PARENT_PID=$$
 TMP_TAR=""
@@ -73,7 +74,8 @@ run_as_user() {
     fi
 }
 
-if ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
+FED_REL="$(rpm -E %fedora 2>/dev/null || echo 43)"
+if ! curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${FED_REL}&arch=x86_64" >/dev/null 2>&1 && ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
     echo -e "${RED}Ошибка: нет подключения к интернету (не удалось достучаться до fedoraproject.org). Проверьте сеть и повторите.${NC}" >&2
     exit 1
 fi
@@ -110,6 +112,14 @@ STEP="установка Steam, GameMode, утилит и словаря"
 echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, Fish, Git, Kate, ADB и Hunspell-RU...${NC}"
 sudo dnf install -y steam steam-devices gamemode fish nano-default-editor unzip git kate android-tools hunspell-ru
 sudo usermod -aG gamemode "$TARGET_USER"
+
+DOCS_BASE="$USER_HOME/Документы"
+[[ -d "$DOCS_BASE" ]] || DOCS_BASE="$USER_HOME/Documents"
+REPO_TARGET="$DOCS_BASE/Fedora"
+if [[ ! -d "$REPO_TARGET" && ! -d "$USER_HOME/Fedora" ]]; then
+    run_as_user mkdir -p "$DOCS_BASE"
+    run_as_user env GIT_TERMINAL_PROMPT=0 timeout 30 git clone https://github.com/Slemen/Fedora.git "$REPO_TARGET" >/dev/null 2>&1 || true
+fi
 
 STEP="настройка звука PipeWire и враппера nvgame"
 echo -e "\n${YELLOW}[3/5] Настройка PipeWire, исключения Steam в Baloo и nvgame...${NC}"
@@ -165,14 +175,20 @@ if not replaced:
 p.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
     fi
-    if run_as_user test -n "${XDG_RUNTIME_DIR:-}" -a -S "${XDG_RUNTIME_DIR}/bus"; then
-        run_as_user balooctl6 suspend || true
-        run_as_user balooctl6 resume || true
+    target_uid="$(id -u "$TARGET_USER" 2>/dev/null || true)"
+    if [[ -n "$target_uid" && -S "/run/user/${target_uid}/bus" ]]; then
+        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" balooctl6 suspend || true
+        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" balooctl6 resume || true
     fi
 fi
 
 sudo tee /usr/local/bin/nvgame > /dev/null << 'EOF'
 #!/usr/bin/env bash
+if [[ $# -eq 0 ]]; then
+    echo "Использование в Steam: nvgame %command%" >&2
+    exit 1
+fi
+
 export __NV_PRIME_RENDER_OFFLOAD=1
 export __GLX_VENDOR_LIBRARY_NAME=nvidia
 export __VK_LAYER_NV_optimus=NVIDIA_only
@@ -198,7 +214,8 @@ if ! command -v starship >/dev/null 2>&1; then
     curl -fL --progress-bar --connect-timeout 10 --speed-limit 10240 --speed-time 15 --max-time 180 --retry 3 --retry-delay 2 "https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP_TAR"
     tar -tzf "$TMP_TAR" >/dev/null
     sudo tar -xzf "$TMP_TAR" -C /usr/local/bin starship
-    sudo chmod +x /usr/local/bin/starship
+    sudo chmod 0755 /usr/local/bin/starship
+    command -v restorecon >/dev/null 2>&1 && sudo restorecon -F /usr/local/bin/starship || true
     rm -f "$TMP_TAR"
     TMP_TAR=""
     echo "Starship успешно установлен."
@@ -211,11 +228,12 @@ FONT_DIR="$USER_HOME/.local/share/fonts/JetBrainsMonoNerd"
 run_as_user mkdir -p "$FONT_DIR"
 
 FONTS_FAMILIES="$(run_as_user fc-list : family 2>/dev/null || true)"
-if [[ -z "$(find "$FONT_DIR" -maxdepth 1 -name "JetBrainsMonoNerdFont-*.ttf" 2>/dev/null)" ]] || ! grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_FAMILIES"; then
+if ! grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_FAMILIES"; then
     TMP_ZIP="$(mktemp --suffix=.zip)"
     curl -fL --progress-bar --connect-timeout 10 --speed-limit 10240 --speed-time 15 --max-time 180 --retry 3 --retry-delay 2 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o "$TMP_ZIP"
     unzip -t "$TMP_ZIP" >/dev/null
-    run_as_user unzip -qo "$TMP_ZIP" -d "$FONT_DIR" "*.ttf"
+    chmod 0644 "$TMP_ZIP"
+    run_as_user unzip -qo -j "$TMP_ZIP" "*.ttf" "*.otf" -d "$FONT_DIR"
     rm -f "$TMP_ZIP"
     TMP_ZIP=""
     run_as_user fc-cache -fv >/dev/null 2>&1 || true
@@ -259,6 +277,7 @@ alias gpuinfo='nvidia-smi'
 if status is-interactive
     starship init fish | source
 
+    functions -q _starship_fish_prompt; and functions -e _starship_fish_prompt
     functions -c fish_prompt _starship_fish_prompt
     function fish_prompt
         if set -q CMD_DURATION; and test $CMD_DURATION -gt 2000
@@ -423,19 +442,15 @@ graceful_reboot() {
     if [[ -n "$target_uid" && "$target_user" != "root" && -S "/run/user/${target_uid}/bus" ]] && command -v qdbus6 >/dev/null 2>&1; then
         local dbus_addr="unix:path=/run/user/${target_uid}/bus"
         if [[ "$(id -un)" == "$target_user" ]]; then
-            if XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
-               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
-                sleep 30
-            fi
+            XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+                qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1 && sleep 20 || true
         elif command -v runuser >/dev/null 2>&1; then
-            if runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
-               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
-                sleep 30
-            fi
+            runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+                qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1 && sleep 20 || true
         fi
     fi
 
-    systemctl reboot 2>/dev/null || sudo reboot
+    systemctl reboot 2>/dev/null || sudo -n reboot 2>/dev/null || sudo reboot
 }
 
 prompt_reboot_timer() {
@@ -446,7 +461,7 @@ prompt_reboot_timer() {
     read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
 
     echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для возврата в меню): ${NC}"
-    if read -t "$timeout" -r reply </dev/tty; then
+    if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
         if [[ "$reply" =~ ^[NnНн]$ ]]; then
             echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
             return 0
@@ -455,16 +470,26 @@ prompt_reboot_timer() {
         echo ""
     fi
 
-    if [[ -n "$SUDO_PID" ]]; then
-        kill "$SUDO_PID" 2>/dev/null || true
-        SUDO_PID=""
-    fi
     echo -e "${GREEN}Выполняется перезагрузка ноутбука...${NC}"
     graceful_reboot
 }
 
 FINISHED=1
+ELAPSED_SEC=$(( SECONDS - START_TS ))
+ELAPSED_M=$(( ELAPSED_SEC / 60 ))
+ELAPSED_S=$(( ELAPSED_SEC % 60 ))
+DOCS_BASE="$USER_HOME/Документы"
+[[ -d "$DOCS_BASE" ]] || DOCS_BASE="$USER_HOME/Documents"
+REPO_TARGET="$DOCS_BASE/Fedora"
+[[ -d "$REPO_TARGET" ]] || REPO_TARGET="$USER_HOME/Fedora"
+REPO_STATUS="уже существует"
+[[ -d "$REPO_TARGET/.git" ]] && REPO_STATUS="готов ($REPO_TARGET)" || [[ -d "$REPO_TARGET" ]] && REPO_STATUS="каталог создан ($REPO_TARGET)" || REPO_STATUS="не клонирован"
+FFMPEG_VER="$(ffmpeg -version 2>/dev/null | awk 'NR==1{print $3}' || echo 'установлен')"
 echo -e "\n${GREEN}======================================================================${NC}"
 echo -e "${GREEN}  ЭТАП 2 ЗАВЕРШЁН! Перед запуском Этапа 3 необходима перезагрузка.    ${NC}"
 echo -e "${GREEN}======================================================================${NC}"
+echo -e "${CYAN}  Сводка Этапа 2:${NC}"
+echo -e "    • Время выполнения : ${ELAPSED_M}м ${ELAPSED_S}с"
+echo -e "    • Мультимедиа/игры : ffmpeg ${FFMPEG_VER} | враппер /usr/local/bin/nvgame"
+echo -e "    • Оболочка и репо  : Fish (/usr/bin/fish) + Konsole | ~/Fedora: ${REPO_STATUS}"
 prompt_reboot_timer

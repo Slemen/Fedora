@@ -25,11 +25,37 @@
 
 ---
 
-## Быстрый запуск на чистой системе
+## Быстрый запуск и порядок установки
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
-```
+### Подготовка перед стартом
+1. Отключите **Secure Boot** в BIOS/UEFI (чтобы загрузились модули ядра `nvidia` и `linuwu_sense`).
+2. Подключите ноутбук к блоку питания и интернету.
+3. Скачивать архив `DAMX-*.tar.xz` из раздела *Releases* репозитория `PXDiv/Div-Acer-Manager-Max` заранее **не обязательно** — скрипт Этапа 3 скачает его сам с GitHub (ручное сохранение в **`~/Документы`** или `~/Documents` нужно только при проблемах с сетью или лимите запросов GitHub API).
+
+### Пошаговая установка
+1. **Этап 1 (База, NVIDIA, Btrfs, сеть и клонирование репозитория):**
+   Откройте Konsole и запустите:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
+   ```
+   Выберите пункт **`1`**, дождитесь завершения и перезагрузите ноутбук по таймеру. *(После перезагрузки рекомендуется создать первый снимок в **Btrfs Assistant** → Snapper → New.)*
+
+2. **Этап 2 (Кодеки, Steam, `nvgame`, Fish и Konsole):**
+   После перезагрузки запускайте меню уже из локальной папки репозитория:
+   ```bash
+   bash ~/Документы/Fedora/install.sh
+   ```
+   Выберите пункт **`2`**, дождитесь завершения и перезагрузите ноутбук.
+
+3. **Этап 3 (Div Acer Manager Max — кулеры и батарея):**
+   Запустите локальное меню:
+   ```fish
+   bash ~/Документы/Fedora/install.sh
+   ```
+   Выберите пункт **`3`**, дождитесь установки DAMX и перезагрузите ноутбук. *(После входа назначьте клавишу Nitro на команду `DAMX` в Параметрах системы KDE.)*
+
+4. **Этап 4 (Финальная диагностика):**
+   Запустите `bash ~/Документы/Fedora/install.sh` и выберите пункт **`4`** для проверки всех 16 пунктов конфигурации.
 
 ---
 
@@ -40,7 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/insta
 - [ ] **1.1.** Проверка сети (`fedoraproject.org`) и настройка пакетного менеджера DNF5 (`/etc/dnf/dnf.conf`): `[main]`, `defaultyes=True`, `ip_resolve=4`, `max_parallel_downloads=5`.
 - [ ] **1.2.** Подключение репозиториев RPM Fusion (Free и Nonfree) и `fedora-cisco-openh264`.
 - [ ] **1.3.** Настройка локали (`ru_RU.UTF-8` для интерфейса и даты/времени с наследованием `LC_TIME`, `uk_UA.UTF-8` для валюты, чисел, адресов и остальных форматов в `/etc/locale.conf` и `~/.config/plasma-localerc`), часового пояса `Europe/Kyiv`, полное обновление системы, установка **Btrfs Assistant + Snapper** (`libdnf5-plugin-actions`), создание конфигурации `root`, безопасное обновление `ALLOW_USERS` (с сохранением существующих пользователей без `root`), включение `snapper-cleanup.timer` и настройка автоснимков при `dnf upgrade`.
-- [ ] **1.4.** Установка графического стека (`akmod-nvidia`, CUDA, `vulkan-loader`, `intel-media-driver`) и контроль сборки модуля через `akmods` с индикатором прогресса по целевому ядру и проверкой логов ошибок.
+- [ ] **1.4.** Установка графического стека (`kernel-devel`, `akmod-nvidia`, CUDA, `vulkan-loader`, `intel-media-driver`), запуск/контроль сборки модуля через `akmods` для целевого ядра с индикатором прогресса и проверкой логов ошибок.
 - [ ] **1.5.** Ядерные и сетевые твики `sysctl` (`/etc/sysctl.d/99-nitro-tweaks.conf`) и Wi-Fi:
   - Сетевой планировщик `CAKE` + `BBR` (`net.core.default_qdisc = cake`, `net.ipv4.tcp_congestion_control = bbr`)
   - Автозагрузка модулей `tcp_bbr`, `sch_cake` и `ntsync` (`/etc/modules-load.d/`)
@@ -57,9 +83,9 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/insta
 ### Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал (`02_software_and_env.sh`)
 
 - [ ] **2.1.** Проверка сети (`fedoraproject.org`), замена `ffmpeg-free` на полный `ffmpeg`, установка кодеков GStreamer, Bluetooth-кодеков (`libfreeaptx`, `libldac`, `fdk-aac`) и драйвера `libva-nvidia-driver`.
-- [ ] **2.2.** Установка чистого Steam (`steam` и `steam-devices`), GameMode (с добавлением пользователя в группу `gamemode`), базовых утилит (`fish`, `git`, `kate`, `android-tools`, `unzip`) и словаря `hunspell-ru`.
+- [ ] **2.2.** Установка чистого Steam (`steam` и `steam-devices`), GameMode (с добавлением пользователя в группу `gamemode`), базовых утилит (`fish`, `git`, `kate`, `android-tools`, `unzip`), словаря `hunspell-ru` и автоклонирование репозитория в `~/Документы/Fedora` (или `~/Documents/Fedora`) при его отсутствии.
 - [ ] **2.3.** Подключение системного репозитория Flathub, настройка частоты дискретизации PipeWire (`default.clock.rate = 48000` на динамическом буфере без принудительного `min-quantum`) и исключение каталога `~/.local/share/Steam` из индексатора файлов KDE Baloo (с сохранением уже существующих исключённых папок).
-- [ ] **2.4.** Создание враппера `/usr/local/bin/nvgame`:
+- [ ] **2.4.** Создание враппера `/usr/local/bin/nvgame` (с проверкой наличия аргументов при запуске):
   - Дискретная карта NVIDIA + `gamemoderun`
   - Кэш шейдеров NVIDIA (10 ГБ) и `DXVK_STATE_CACHE=1` без автоочистки
   - *Параметры запуска игры в Steam:* `nvgame %command%`
@@ -71,7 +97,7 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/insta
 ### Этап 3: Управление ноутбуком Acer Nitro V15-51 (`03_install_damx.sh`)
 
 - [ ] **3.1.** Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка `kernel-devel` и `kernel-devel-$(uname -r)` и компиляция `linuwu_sense` (с патчем `strncpy` -> `strscpy` для совместимости со свежими ядрами).
-- [ ] **3.2.** Поиск локального архива `DAMX-*.tar.xz` в `~/Документы` или `~/Documents` (с резервным поиском в `damx-archives`), установка, сохранение пропатченных исходников в `/usr/src/linuwu-sense`, создание каталога `/usr/local/libexec`, включение сервиса `linuwu-sense-rebuild.service` для автоматической пересборки `linuwu_sense` при загрузке нового ядра и перенос архива в каталог `damx-archives`.
+- [ ] **3.2.** Поиск свежего локального архива `DAMX-*.tar.xz` в `~/Документы` или `~/Documents`, при его отсутствии — автоматическая загрузка последнего релиза через GitHub API (с откатом на резервный архив в `damx-archives` или ручную инструкцию при ошибках), установка, сохранение пропатченных исходников в `/usr/src/linuwu-sense`, создание каталога `/usr/local/libexec`, включение сервиса `linuwu-sense-rebuild.service` для автоматической пересборки `linuwu_sense` при загрузке нового ядра и перенос архива в каталог `damx-archives`.
 - [ ] **3.3.** Ручная привязка кнопки Nitro на команду `DAMX` в настройках KDE Plasma.
 - [ ] **3.4.** **Перезагрузка** (15-секундный таймер по завершении этапа или пункт 5 меню) перед Этапом 4 (финальной диагностикой).
 
@@ -208,9 +234,9 @@ curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/insta
   ```bash
   curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
   ```
-* **Отправка обновлений из локальной папки `~/Fedora` на GitHub:**
+* **Отправка обновлений из локальной папки `~/Документы/Fedora` на GitHub:**
   ```fish
-  cd ~/Fedora
+  cd ~/Документы/Fedora
   git status
   git add .
   git commit -m "Update scripts to v60"

@@ -16,7 +16,19 @@ FAIL=0
 ok()   { echo -e "${GREEN}[ OK ]${NC} $1"; ((++PASS)); }
 fail() { echo -e "${RED}[FAIL]${NC} $1"; ((++FAIL)); }
 
-TARGET_USER="${SUDO_USER:-$USER}"
+resolve_target_user() {
+    local candidate="${SUDO_USER:-$USER}"
+    if [[ "$candidate" == "root" ]]; then
+        local login_user
+        login_user="$(logname 2>/dev/null || true)"
+        if [[ -n "$login_user" && "$login_user" != "root" ]]; then
+            candidate="$login_user"
+        fi
+    fi
+    printf '%s' "$candidate"
+}
+
+TARGET_USER="$(resolve_target_user)"
 USER_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6)"
 USER_HOME="${USER_HOME:-$HOME}"
 
@@ -121,7 +133,7 @@ if [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && \
    [[ -c /dev/ntsync ]]; then
     ok "7. Правила udev (ntsync) применены и устройство /dev/ntsync доступно"
 else
-    fail "7. Правила udev 99-gaming-optimizations.rules не найдены или устройство /dev/ntsync отсутствует"
+    fail "7. Правила udev 99-gaming-optimizations.rules не найдены или /dev/ntsync отсутствует (проверьте перезагрузку/ядро)"
 fi
 
 # 8. Лимит логов journald
@@ -132,11 +144,17 @@ else
 fi
 
 # 9. Кодеки FFmpeg, Bluetooth-аудио и драйвер VA-API NVIDIA
-if command -v ffmpeg >/dev/null 2>&1 && rpm -q ffmpeg >/dev/null 2>&1 && \
-   rpm -q libva-nvidia-driver libfreeaptx libldac fdk-aac >/dev/null 2>&1; then
+missing_9=()
+if ! command -v ffmpeg >/dev/null 2>&1 || ! rpm -q ffmpeg >/dev/null 2>&1; then
+    missing_9+=("ffmpeg")
+fi
+for pkg in libva-nvidia-driver libfreeaptx libldac fdk-aac; do
+    rpm -q "$pkg" >/dev/null 2>&1 || missing_9+=("$pkg")
+done
+if [[ ${#missing_9[@]} -eq 0 ]]; then
     ok "9. Полные кодеки FFmpeg, Bluetooth-кодеки (aptx/ldac/aac) и VA-API NVIDIA установлены"
 else
-    fail "9. Полный ffmpeg, Bluetooth-кодеки или libva-nvidia-driver установлены не полностью"
+    fail "9. Не установлены компоненты: ${missing_9[*]}"
 fi
 
 # 10. PipeWire
@@ -148,12 +166,18 @@ else
 fi
 
 # 11. Игровое окружение, враппер nvgame и базовые утилиты (Git, Kate, ADB)
-if command -v steam >/dev/null 2>&1 && rpm -q steam-devices >/dev/null 2>&1 && \
-   command -v gamemoderun >/dev/null 2>&1 && [[ -x /usr/local/bin/nvgame ]] && \
-   command -v git >/dev/null 2>&1 && command -v kate >/dev/null 2>&1 && command -v adb >/dev/null 2>&1; then
+missing_11=()
+command -v steam >/dev/null 2>&1 || missing_11+=("steam")
+rpm -q steam-devices >/dev/null 2>&1 || missing_11+=("steam-devices")
+command -v gamemoderun >/dev/null 2>&1 || missing_11+=("gamemoderun")
+[[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")
+for bin_name in git kate adb; do
+    command -v "$bin_name" >/dev/null 2>&1 || missing_11+=("$bin_name")
+done
+if [[ ${#missing_11[@]} -eq 0 ]]; then
     ok "11. Игровое окружение (Steam, GameMode, nvgame) и утилиты (Git, Kate, ADB) установлены"
 else
-    fail "11. Steam, GameMode, nvgame или утилиты (Git, Kate, ADB) установлены не полностью"
+    fail "11. Не найдены/не установлены: ${missing_11[*]}"
 fi
 
 # 12. Блокировка iTCO_wdt
@@ -168,26 +192,34 @@ fi
 # 13. Профиль Konsole, Fish, Starship и Nano
 FONTS_LIST="$(run_as_user fc-list : family 2>/dev/null || true)"
 FISH_PROFILE="$USER_HOME/.local/share/konsole/Fish.profile"
-if grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null && \
-   [[ -f "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme" ]] && \
-   [[ -f "$FISH_PROFILE" ]] && \
-   grep -q "Font=JetBrainsMono Nerd Font,10," "$FISH_PROFILE" 2>/dev/null && \
-   grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_LIST" && \
-   command -v fish >/dev/null 2>&1 && command -v starship >/dev/null 2>&1 && \
-   [[ -f "$USER_HOME/.nanorc" ]]; then
+missing_13=()
+grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null || missing_13+=("DefaultProfile=Fish.profile в konsolerc")
+[[ -f "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme" ]] || missing_13+=("схема Newbl1nk.colorscheme")
+[[ -f "$FISH_PROFILE" ]] || missing_13+=("профиль Fish.profile")
+grep -q "Font=JetBrainsMono Nerd Font,10," "$FISH_PROFILE" 2>/dev/null || missing_13+=("шрифт 10pt в Fish.profile")
+grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_LIST" || missing_13+=("шрифт JetBrainsMono Nerd Font")
+command -v fish >/dev/null 2>&1 || missing_13+=("fish")
+command -v starship >/dev/null 2>&1 || missing_13+=("starship")
+[[ -f "$USER_HOME/.nanorc" ]] || missing_13+=("~/.nanorc")
+if [[ ${#missing_13[@]} -eq 0 ]]; then
     ok "13. Терминал: Konsole (Fish + 10pt + Newbl1nk + Nerd Font), Starship и Nano настроены"
 else
-    fail "13. Настройки Konsole, шрифта Nerd Font (10pt), Fish, Starship или Nano неполные"
+    fail "13. Не хватает/не настроено: ${missing_13[*]}"
 fi
 
 # 14. Div Acer Manager Max (DAMX), модуль ядра linuwu_sense и автопересборка на новом ядре
-if (command -v DAMX >/dev/null 2>&1 || [[ -x /usr/bin/DAMX ]]) && \
-   lsmod | grep -q "^linuwu_sense" && \
-   [[ -d /usr/src/linuwu-sense ]] && \
-   systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null; then
+missing_14=()
+if ! command -v DAMX >/dev/null 2>&1 && [[ ! -x /usr/bin/DAMX ]]; then
+    missing_14+=("DAMX не найден")
+fi
+lsmod | grep -q "^linuwu_sense" || missing_14+=("модуль linuwu_sense не загружен")
+[[ -d /usr/src/linuwu-sense ]] || missing_14+=("исходники /usr/src/linuwu-sense отсутствуют")
+systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null || missing_14+=("сервис автопересборки выключен")
+if [[ ${#missing_14[@]} -eq 0 ]]; then
     ok "14. Div Acer Manager Max (DAMX), linuwu_sense и автопересборка на новом ядре активны"
 else
-    fail "14. DAMX не установлен, linuwu_sense не загружен или не настроена автопересборка"
+    local_14="$(IFS=', '; echo "${missing_14[*]}")"
+    fail "14. ${local_14}"
 fi
 
 # 15. Состояние служб systemd
@@ -214,4 +246,9 @@ fi
 
 echo -e "\n${CYAN}======================================================================${NC}"
 echo -e "  ИТОГ ПРОВЕРКИ: ${GREEN}УСПЕШНО: ${PASS}${NC} | ${RED}ОШИБОК: ${FAIL}${NC}"
+if [[ "$FAIL" -eq 0 ]]; then
+    echo -e "  ${GREEN}Все проверки пройдены! Система полностью настроена.${NC}"
+else
+    echo -e "  ${RED}Обнаружены замечания. Если вы только что завершили этап, перезагрузите ноутбук (пункт 5 меню).${NC}"
+fi
 echo -e "${CYAN}======================================================================${NC}"

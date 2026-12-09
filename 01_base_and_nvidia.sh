@@ -15,6 +15,7 @@ NC='\033[0m'
 
 STEP="подготовка"
 FINISHED=0
+START_TS=$SECONDS
 SUDO_PID=""
 PARENT_PID=$$
 
@@ -93,7 +94,7 @@ find_akmod_fail_log() {
 }
 
 wait_nvidia_akmod() {
-    local max_wait=120
+    local max_wait=300
     local elapsed=0
     local bar_width=24
     local running_kver latest_kver target_kver
@@ -102,7 +103,16 @@ wait_nvidia_akmod() {
     latest_kver="$(rpm -q --last kernel-core 2>/dev/null | head -n 1 | awk '{print $1}' | sed 's/^kernel-core-//' || true)"
     target_kver="${latest_kver:-$running_kver}"
 
-    sleep 3
+    sleep 5
+
+    local initial_busy=0 initial_built=0
+    pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild)([[:space:]]|$)" >/dev/null 2>&1 && initial_busy=1
+    if rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver"; then
+        initial_built=1
+    fi
+    if [[ $initial_built -eq 0 && $initial_busy -eq 0 ]] && command -v akmods >/dev/null 2>&1; then
+        sudo akmods --kernels "$target_kver" >/var/cache/akmods/nitro-build-"${target_kver}".log 2>&1 &
+    fi
 
     while [[ $elapsed -lt $max_wait ]]; do
         local busy=0
@@ -120,7 +130,7 @@ wait_nvidia_akmod() {
 
         if [[ -n "$fail_logs" && $busy -eq 0 ]]; then
             printf "\r${RED}[!] Обнаружен лог ошибки сборки akmods (%s). Проверьте /var/cache/akmods/.${NC}%20s\n" "$fail_logs" ""
-            return 0
+            return 1
         fi
 
         if [[ $built -eq 1 && $busy -eq 0 && $elapsed -ge 6 ]]; then
@@ -249,8 +259,8 @@ if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
     exit 1
 fi
 
-if [[ $EUID -eq 0 ]]; then
-    echo -e "${RED}Ошибка: не запускайте скрипт от имени root (без sudo).${NC}" >&2
+if [[ $EUID -eq 0 && ( -z "${SUDO_USER:-}" || "$SUDO_USER" == "root" ) ]]; then
+    echo -e "${RED}Ошибка: запустите скрипт от имени обычного пользователя (он сам запросит sudo) или через sudo от имени обычного пользователя.${NC}" >&2
     exit 1
 fi
 
@@ -259,7 +269,14 @@ if [[ "$TARGET_USER" == "root" ]] || ! id "$TARGET_USER" >/dev/null 2>&1; then
     exit 1
 fi
 
-if ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
+USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+if [[ -z "$USER_HOME" || ! -d "$USER_HOME" ]]; then
+    echo -e "${RED}Ошибка: не удалось определить домашний каталог пользователя ${TARGET_USER}.${NC}" >&2
+    exit 1
+fi
+
+FED_REL="$(rpm -E %fedora 2>/dev/null || echo 43)"
+if ! curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${FED_REL}&arch=x86_64" >/dev/null 2>&1 && ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
     echo -e "${RED}Ошибка: нет подключения к интернету (не удалось достучаться до fedoraproject.org). Проверьте сеть и повторите.${NC}" >&2
     exit 1
 fi
@@ -316,19 +333,15 @@ graceful_reboot() {
     if [[ -n "$target_uid" && "$target_user" != "root" && -S "/run/user/${target_uid}/bus" ]] && command -v qdbus6 >/dev/null 2>&1; then
         local dbus_addr="unix:path=/run/user/${target_uid}/bus"
         if [[ "$(id -un)" == "$target_user" ]]; then
-            if XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
-               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
-                sleep 30
-            fi
+            XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+                qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1 && sleep 20 || true
         elif command -v runuser >/dev/null 2>&1; then
-            if runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
-               qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
-                sleep 30
-            fi
+            runuser -u "$target_user" -- env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+                qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1 && sleep 20 || true
         fi
     fi
 
-    systemctl reboot 2>/dev/null || sudo reboot
+    systemctl reboot 2>/dev/null || sudo -n reboot 2>/dev/null || sudo reboot
 }
 
 prompt_reboot_timer() {
@@ -339,7 +352,7 @@ prompt_reboot_timer() {
     read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
 
     echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для возврата в меню): ${NC}"
-    if read -t "$timeout" -r reply </dev/tty; then
+    if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
         if [[ "$reply" =~ ^[NnНн]$ ]]; then
             echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
             return 0
@@ -348,10 +361,6 @@ prompt_reboot_timer() {
         echo ""
     fi
 
-    if [[ -n "$SUDO_PID" ]]; then
-        kill "$SUDO_PID" 2>/dev/null || true
-        SUDO_PID=""
-    fi
     echo -e "${GREEN}Выполняется перезагрузка ноутбука...${NC}"
     graceful_reboot
 }
@@ -414,7 +423,15 @@ echo -e "\n${YELLOW}[3/8] Настройка локали/часового по�
 configure_locale_and_timezone
 run_inhibited sudo dnf upgrade -y --refresh
 sudo systemctl daemon-reload
-sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions
+sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions git
+
+DOCS_BASE="$USER_HOME/Документы"
+[[ -d "$DOCS_BASE" ]] || DOCS_BASE="$USER_HOME/Documents"
+REPO_TARGET="$DOCS_BASE/Fedora"
+if [[ ! -d "$REPO_TARGET" && ! -d "$USER_HOME/Fedora" ]]; then
+    run_as_user mkdir -p "$DOCS_BASE"
+    run_as_user env GIT_TERMINAL_PROMPT=0 timeout 30 git clone https://github.com/Slemen/Fedora.git "$REPO_TARGET" >/dev/null 2>&1 || true
+fi
 
 if [[ ! -f /etc/snapper/configs/root ]]; then
     sudo snapper -c root create-config /
@@ -424,11 +441,13 @@ configure_snapper_allow_users "$TARGET_USER"
 sudo systemctl enable --now snapper-cleanup.timer
 
 sudo mkdir -p /etc/dnf/libdnf5-plugins/actions.d
-sudo tee /etc/dnf/libdnf5-plugins/actions.d/snapper.actions > /dev/null << 'EOF'
+if [[ ! -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]]; then
+    sudo tee /etc/dnf/libdnf5-plugins/actions.d/snapper.actions > /dev/null << 'EOF'
 pre_transaction::::/usr/bin/sh -c echo\ "tmp.cmd=$(ps\ -o\ command\ --no-headers\ -p\ '${pid}')"
 pre_transaction::::/usr/bin/sh -c echo\ "tmp.snapper_pre_number=$(snapper\ -c\ root\ create\ -t\ pre\ -c\ number\ -p\ -d\ '${tmp.cmd}')"
 post_transaction::::/usr/bin/sh -c if\ [\ -n\ "${tmp.snapper_pre_number}"\ ];\ then\ snapper\ -c\ root\ create\ -t\ post\ --pre-number\ "${tmp.snapper_pre_number}"\ -c\ number\ -d\ "${tmp.cmd}";\ fi
 EOF
+fi
 
 STEP="установка графического стека NVIDIA, Vulkan и Intel Media Driver"
 echo -e "\n${YELLOW}[4/8] Установка драйвера NVIDIA, CUDA, Vulkan и intel-media-driver...${NC}"
@@ -503,8 +522,22 @@ sudo modprobe -r iTCO_wdt iTCO_vendor_support 2>/dev/null || true
 sudo grubby --update-kernel=ALL --args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
 
 FINISHED=1
+ELAPSED_SEC=$(( SECONDS - START_TS ))
+ELAPSED_M=$(( ELAPSED_SEC / 60 ))
+ELAPSED_S=$(( ELAPSED_SEC % 60 ))
+NV_VER="$(rpm -q --queryformat '%{VERSION}-%{RELEASE}' akmod-nvidia 2>/dev/null || echo 'не установлен')"
+NET_ALGO="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo 'n/a') + $(sysctl -n net.core.default_qdisc 2>/dev/null || echo 'n/a')"
+TZ_NOW="$(timedatectl show --property=Timezone --value 2>/dev/null || echo 'n/a')"
 echo -e "\n${GREEN}======================================================================${NC}"
 echo -e "${GREEN}  ЭТАП 1 ЗАВЕРШЁН! Модуль NVIDIA проверен — перед запуском Этапа 2   ${NC}"
 echo -e "${GREEN}  необходима перезагрузка ноутбука.                                  ${NC}"
 echo -e "${GREEN}======================================================================${NC}"
+echo -e "${CYAN}  Сводка Этапа 1:${NC}"
+REPO_INF="не клонирован"
+[[ -d "$REPO_TARGET/.git" ]] && REPO_INF="склонирован ($REPO_TARGET)"
+SNAP_NUM="$(sudo -n snapper -c root list 2>/dev/null | awk -F'|' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {n=$1} END{gsub(/ /,"",n); print n}' || true)"
+echo -e "    • Время выполнения : ${ELAPSED_M}м ${ELAPSED_S}с"
+echo -e "    • Драйвер NVIDIA   : akmod-nvidia ${NV_VER}"
+echo -e "    • Сеть и время     : ${NET_ALGO} | TZ: ${TZ_NOW}"
+echo -e "    • Репо и Snapper   : ${REPO_INF} | последний снимок: ${SNAP_NUM:+#$SNAP_NUM}${SNAP_NUM:-готов к работе}"
 prompt_reboot_timer
