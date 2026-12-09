@@ -72,7 +72,7 @@ if [[ -f /etc/snapper/configs/root ]]; then
 if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
     snapper_user_ok=1
 else
-    allow_users_val="$( { sudo -n awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root || awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root; } 2>/dev/null || true)"
+    allow_users_val="$( { sudo awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || snapper --config root get-config 2>/dev/null | awk -F"|" '/^ALLOW_USERS/{gsub(/^[ 	]+|[ 	]+$/, "", $2); print $2; exit}'; } || true)"
     for u in ${allow_users_val//,/ }; do
         if [[ "$u" == "$TARGET_USER" ]]; then
             snapper_user_ok=1

@@ -233,7 +233,8 @@ if ! grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_FAMILIES"; then
     curl -fL --progress-bar --connect-timeout 10 --speed-limit 10240 --speed-time 15 --max-time 180 --retry 3 --retry-delay 2 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o "$TMP_ZIP"
     unzip -t "$TMP_ZIP" >/dev/null
     chmod 0644 "$TMP_ZIP"
-    run_as_user unzip -qo -j "$TMP_ZIP" "*.ttf" "*.otf" -d "$FONT_DIR"
+    run_as_user unzip -qo -j "$TMP_ZIP" "*.ttf" -d "$FONT_DIR"
+    run_as_user unzip -qo -j "$TMP_ZIP" "*.otf" -d "$FONT_DIR" 2>/dev/null || true
     rm -f "$TMP_ZIP"
     TMP_ZIP=""
     run_as_user fc-cache -fv >/dev/null 2>&1 || true
