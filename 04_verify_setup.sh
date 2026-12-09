@@ -69,10 +69,17 @@ fi
 # 2. Btrfs Assistant, Snapper и автоснимки DNF5
 snapper_user_ok=0
 if [[ -f /etc/snapper/configs/root ]]; then
-    allow_users_val="$(awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || true)"
-    if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]] || grep -qw "$TARGET_USER" <<< "${allow_users_val//,/ }"; then
-        snapper_user_ok=1
-    fi
+if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
+    snapper_user_ok=1
+else
+    allow_users_val="$( { sudo -n awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root || awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root; } 2>/dev/null || true)"
+    for u in ${allow_users_val//,/ }; do
+        if [[ "$u" == "$TARGET_USER" ]]; then
+            snapper_user_ok=1
+            break
+        fi
+    done
+fi
 fi
 
 if command -v btrfs-assistant >/dev/null 2>&1 && \
@@ -87,10 +94,12 @@ fi
 
 # 3. Графический стек (NVIDIA + intel-media-driver + Vulkan с учётом RTD3)
 nvidia_ok=0
-if command -v nvidia-smi >/dev/null 2>&1 && lsmod | grep -q "^nvidia"; then
-    if __NV_PRIME_RENDER_OFFLOAD=1 nvidia-smi >/dev/null 2>&1 || { sleep 1; __NV_PRIME_RENDER_OFFLOAD=1 nvidia-smi >/dev/null 2>&1; }; then
-        nvidia_ok=1
-    fi
+if lsmod | grep -qE "^nvidia(_drm|_modeset)?"; then
+nvidia_ok=1
+elif command -v nvidia-smi >/dev/null 2>&1; then
+if nvidia-smi -L >/dev/null 2>&1 || { sleep 1; nvidia-smi -L >/dev/null 2>&1; }; then
+    nvidia_ok=1
+fi
 fi
 
 if [[ "$nvidia_ok" -eq 1 ]] && rpm -q intel-media-driver >/dev/null 2>&1 && rpm -q vulkan-loader >/dev/null 2>&1; then

@@ -263,20 +263,16 @@ EOF
     sudo tee /etc/systemd/system/linuwu-sense-rebuild.service > /dev/null << 'EOF'
 [Unit]
 Description=Rebuild and load linuwu_sense kernel module for new kernel
-DefaultDependencies=no
 After=local-fs.target
-Before=systemd-modules-load.service damx-daemon.service
-ConditionPathExists=!/lib/modules/%v/extra/linuwu_sense.ko
-ConditionPathExists=!/lib/modules/%v/extra/linuwu_sense.ko.xz
-ConditionPathExists=!/lib/modules/%v/extra/linuwu_sense.ko.zst
+ConditionPathExists=/usr/src/linuwu-sense/Makefile
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/libexec/linuwu-sense-rebuild.sh
-RemainAfterExit=yes
+TimeoutStartSec=120
 
 [Install]
-WantedBy=sysinit.target
+WantedBy=multi-user.target
 EOF
 
     sudo mkdir -p /etc/systemd/system/damx-daemon.service.d

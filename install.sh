@@ -167,7 +167,11 @@ while true; do
     snap_info="$(get_snapper_info)"
 
     nvidia_loaded=0
-    lsmod | grep -q "^nvidia" && nvidia_loaded=1
+    if lsmod | grep -qE "^nvidia(_drm|_modeset)?\b"; then
+        nvidia_loaded=1
+    elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+        nvidia_loaded=1
+    fi
     akmod_installed=0
     rpm -q akmod-nvidia >/dev/null 2>&1 && akmod_installed=1
     s1_files_ok=0

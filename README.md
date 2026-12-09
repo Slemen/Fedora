@@ -65,7 +65,7 @@
 
 - [ ] **1.1.** Проверка сети (`fedoraproject.org`) и настройка пакетного менеджера DNF5 (`/etc/dnf/dnf.conf`): `[main]`, `defaultyes=True`, `ip_resolve=4`, `max_parallel_downloads=5`.
 - [ ] **1.2.** Подключение репозиториев RPM Fusion (Free и Nonfree) и `fedora-cisco-openh264`.
-- [ ] **1.3.** Настройка локали (`ru_RU.UTF-8` для интерфейса и даты/времени с наследованием `LC_TIME`, `uk_UA.UTF-8` для валюты, чисел, адресов и остальных форматов в `/etc/locale.conf` и `~/.config/plasma-localerc`), часового пояса `Europe/Kyiv`, полное обновление системы, установка **Btrfs Assistant + Snapper** (`libdnf5-plugin-actions`), создание конфигурации `root`, безопасное обновление `ALLOW_USERS` (с сохранением существующих пользователей без `root`), включение `snapper-cleanup.timer` и настройка автоснимков при `dnf upgrade`.
+- [ ] **1.3.** Настройка локали (`LANG=ru_RU.UTF-8` и `uk_UA.UTF-8` для числовых/денежных и остальных форматов с удалением `LC_TIME=` из `/etc/locale.conf` и `~/.config/plasma-localerc`), часового пояса `Europe/Kyiv`, полное обновление системы, установка **Btrfs Assistant + Snapper** (`libdnf5-plugin-actions`), создание конфигурации `root`, настройка `SYNC_ACL=yes`, `TIMELINE_CREATE="no"`, `NUMBER_LIMIT="10"` и `NUMBER_LIMIT_IMPORTANT="5"`, безопасное обновление `ALLOW_USERS` (с сохранением существующих пользователей без `root`), включение `snapper-cleanup.timer` и настройка автоснимков при `dnf upgrade`.
 - [ ] **1.4.** Установка графического стека (`kernel-devel`, `akmod-nvidia`, CUDA, `vulkan-loader`, `intel-media-driver`), запуск/контроль сборки модуля через `akmods` для целевого ядра с индикатором прогресса и проверкой логов ошибок.
 - [ ] **1.5.** Ядерные и сетевые твики `sysctl` (`/etc/sysctl.d/99-nitro-tweaks.conf`) и Wi-Fi:
   - Сетевой планировщик `CAKE` + `BBR` (`net.core.default_qdisc = cake`, `net.ipv4.tcp_congestion_control = bbr`)
@@ -97,7 +97,7 @@
 ### Этап 3: Управление ноутбуком Acer Nitro V15-51 (`03_install_damx.sh`)
 
 - [ ] **3.1.** Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка `kernel-devel` и `kernel-devel-$(uname -r)` и компиляция `linuwu_sense` (с патчем `strncpy` -> `strscpy` для совместимости со свежими ядрами).
-- [ ] **3.2.** Поиск свежего локального архива `DAMX-*.tar.xz` в `~/Документы` или `~/Documents`, при его отсутствии — автоматическая загрузка последнего релиза через GitHub API (с откатом на резервный архив в `damx-archives` или ручную инструкцию при ошибках), установка, сохранение пропатченных исходников в `/usr/src/linuwu-sense`, создание каталога `/usr/local/libexec`, включение сервиса `linuwu-sense-rebuild.service` для автоматической пересборки `linuwu_sense` при загрузке нового ядра и перенос архива в каталог `damx-archives`.
+- [ ] **3.2.** Сначала поиск локального архива `DAMX-*.tar.xz` в `~/Документы` или `~/Documents` (исключая `damx-archives`), при его отсутствии — загрузка свежего релиза через GitHub API, а при недоступности API или ошибке загрузки — резервный поиск в `damx-archives` (либо ручная инструкция), установка, сохранение исходников в `/usr/src/linuwu-sense`, создание `/usr/local/libexec`, включение `linuwu-sense-rebuild.service` для пересборки `linuwu_sense` на новом ядре и перенос архива в `damx-archives`.
 - [ ] **3.3.** Ручная привязка кнопки Nitro на команду `DAMX` в настройках KDE Plasma.
 - [ ] **3.4.** **Перезагрузка** (15-секундный таймер по завершении этапа или пункт 5 меню) перед Этапом 4 (финальной диагностикой).
 
