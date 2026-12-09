@@ -232,7 +232,7 @@ if ! sudo ./"$(basename "$INSTALL_SCRIPT")" </dev/tty; then
     exit 1
 fi
 
-LINUWU_SRC_FILE=$(find "$WORK_DAMX" -name "linuwu_sense.c" | head -n 1 || true); LINUWU_DIR=""; if [[ -n "$LINUWU_SRC_FILE" ]]; then d="$(dirname "$LINUWU_SRC_FILE")"; while [[ "$d" != "$WORK_DAMX" && "$d" != "/" ]]; do if [[ -f "$d/Makefile" ]]; then LINUWU_DIR="$d"; break; fi; d="$(dirname "$d")"; done; fi
+LINUWU_SRC_FILE=$(find "$WORK_DAMX" -name "linuwu*sense.c" | head -n 1 || true); LINUWU_DIR=""; if [[ -n "$LINUWU_SRC_FILE" ]]; then d="$(dirname "$LINUWU_SRC_FILE")"; while [[ "$d" != "$WORK_DAMX" && "$d" != "/" ]]; do if [[ -f "$d/Makefile" ]]; then LINUWU_DIR="$d"; break; fi; d="$(dirname "$d")"; done; fi
 if [[ -n "$LINUWU_DIR" && -f "$LINUWU_DIR/Makefile" ]]; then
     sudo rm -rf /usr/src/linuwu-sense
     sudo cp -r "$LINUWU_DIR" /usr/src/linuwu-sense

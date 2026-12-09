@@ -137,22 +137,22 @@ wait_for_menu_return() {
 }
 
 get_snapper_info() {
-    if [[ ! -f /etc/snapper/configs/root ]]; then
-        printf 'не настроен'
-        return 0
-    fi
-    if sudo -n true >/dev/null 2>&1; then
-        local last_line
-        last_line="$(sudo -n snapper -c root list 2>/dev/null | awk -F'|' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {line=$0} END{print line}')"
-        if [[ -n "$last_line" ]]; then
-            local num date_str
-            num="$(awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' <<< "$last_line")"
-            date_str="$(awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $4); print $4}' <<< "$last_line")"
-            printf '#%s (%s)' "$num" "${date_str:-без даты}"
-            return 0
-        fi
-    fi
-    printf 'Snapper: требует sudo'
+if [[ ! -f /etc/snapper/configs/root ]]; then
+    printf 'не настроен'
+return 0
+fi
+if sudo -n true >/dev/null 2>&1; then
+local last_line
+last_line="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {line=$0} END{print line}')"
+if [[ -n "$last_line" ]]; then
+local num date_str
+num="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' <<< "$last_line")"
+date_str="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $4); print $4}' <<< "$last_line")"
+printf '#%s (%s)' "$num" "${date_str:-без даты}"
+return 0
+fi
+fi
+printf 'Snapper: требует sudo'
 }
 
 while true; do
