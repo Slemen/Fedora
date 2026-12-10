@@ -433,7 +433,6 @@ STEP="обновление системы, локаль/часовой пояс 
 echo -e "\n${YELLOW}[3/8] Настройка локали/часового пояса, обновление системы и Snapper...${NC}"
 configure_locale_and_timezone
 run_inhibited sudo dnf upgrade -y --refresh
-sudo systemctl daemon-reload
 sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions git
 
 DOCS_BASE="$USER_HOME/Документы"
@@ -460,7 +459,7 @@ EOF
 
 STEP="установка графического стека NVIDIA, Vulkan и Intel Media Driver"
 echo -e "\n${YELLOW}[4/8] Установка драйвера NVIDIA, CUDA, Vulkan и intel-media-driver...${NC}"
-run_inhibited sudo dnf install -y kernel-devel akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader vulkan-tools mesa-demos intel-media-driver
+run_inhibited sudo dnf install -y kernel-devel akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-tools mesa-demos intel-media-driver
 if dnf info intel-vpl-gpu-rt >/dev/null 2>&1; then
     sudo dnf install -y intel-vpl-gpu-rt || true
 fi

@@ -239,7 +239,7 @@ while true; do
     fi
 
     echo -e "${CYAN}======================================================================${NC}"
-    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v60)       ${NC}"
+    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v61)       ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
     echo -e "  Система : Fedora ${fedora_rel} | Ядро: ${running_kver} | Свободно на /: ${free_root}${up_str:+ | Uptime: $up_str}"
     echo -e "  Состояние: ${gpu_status} | ${sense_status} | Снимок: ${snap_info}"

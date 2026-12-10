@@ -104,7 +104,7 @@ echo -e "${CYAN}================================================================
 
 STEP="установка сборочных зависимостей"
 echo -e "\n${YELLOW}[1/3] Установка зависимостей для сборки модуля ядра linuwu_sense (${RUNNING_KERNEL})...${NC}"
-sudo dnf install -y kernel-devel "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
+sudo dnf install -y "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
 
 STEP="поиск или автозагрузка архива DAMX"
 echo -e "\n${YELLOW}[2/3] Поиск локального архива DAMX-*.tar.xz или автозагрузка с GitHub...${NC}"

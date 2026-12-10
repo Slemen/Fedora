@@ -1,4 +1,4 @@
-# Установка, настройка и шпаргалка команд для Fedora KDE (версия v60)
+# Установка, настройка и шпаргалка команд для Fedora KDE (версия v61)
 
 **Оборудование:** Acer Nitro V15-51 (Intel Core i5-13420H + NVIDIA GeForce RTX 3050 6GB)  
 *Внимание: скрипты созданы автором под собственные нужды и конкретное железо. Автор не несёт ответственности за последствия его использования.*
@@ -66,7 +66,7 @@
 - [ ] **1.1.** Проверка сети (`fedoraproject.org`) и настройка пакетного менеджера DNF5 (`/etc/dnf/dnf.conf`): `[main]`, `defaultyes=True`, `ip_resolve=4`, `max_parallel_downloads=5`.
 - [ ] **1.2.** Подключение репозиториев RPM Fusion (Free и Nonfree), метаданных AppStream (`rpmfusion-free-appstream-data`, `rpmfusion-nonfree-appstream-data` для KDE Discover) и `fedora-cisco-openh264`.
 - [ ] **1.3.** Настройка локали (`LANG=ru_RU.UTF-8` и `uk_UA.UTF-8` для числовых/денежных и остальных форматов с удалением `LC_TIME=` из `/etc/locale.conf` и `~/.config/plasma-localerc`), часового пояса `Europe/Kyiv`, полное обновление системы, установка **Btrfs Assistant + Snapper** (`libdnf5-plugin-actions`), создание конфигурации `root`, настройка `SYNC_ACL=yes`, `TIMELINE_CREATE="no"`, `NUMBER_LIMIT="10"` и `NUMBER_LIMIT_IMPORTANT="5"`, безопасное обновление `ALLOW_USERS` (с сохранением существующих пользователей без `root`), включение `snapper-cleanup.timer` и настройка автоснимков при `dnf upgrade`.
-- [ ] **1.4.** Установка графического стека (`kernel-devel`, `akmod-nvidia`, CUDA, `vulkan-loader`, `vulkan-tools`, `mesa-demos`, `intel-media-driver` и опционально `intel-vpl-gpu-rt` при наличии в репозитории), запуск/контроль сборки модуля через `akmods` для целевого ядра с индикатором прогресса и проверкой логов ошибок.
+- [ ] **1.4.** Установка графического стека (`kernel-devel`, `akmod-nvidia`, CUDA, `vulkan-tools`, `mesa-demos`, `intel-media-driver` и опционально `intel-vpl-gpu-rt` при наличии в репозитории), запуск/контроль сборки модуля через `akmods` для целевого ядра с индикатором прогресса и проверкой логов ошибок.
 - [ ] **1.5.** Ядерные и сетевые твики `sysctl` (`/etc/sysctl.d/99-nitro-tweaks.conf`) и Wi-Fi:
   - Сетевой планировщик `CAKE` + `BBR` (`net.core.default_qdisc = cake`, `net.ipv4.tcp_congestion_control = bbr`)
   - Автозагрузка модулей `tcp_bbr`, `sch_cake` и `ntsync` (`/etc/modules-load.d/`)
@@ -83,7 +83,7 @@
 ### Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал (`02_software_and_env.sh`)
 
 - [ ] **2.1.** Проверка сети (`fedoraproject.org`), замена `ffmpeg-free` на полный `ffmpeg` (без конфликтного `libavcodec-freeworld`), установка кодеков GStreamer, Bluetooth-кодеков (`libfreeaptx`, `libldac`, `fdk-aac`) и драйвера `libva-nvidia-driver`.
-- [ ] **2.2.** Установка чистого Steam (`steam` и `steam-devices`), GameMode (с добавлением пользователя в группу `gamemode`), базовых утилит (`fish`, `git`, `kate`, `android-tools`, `unzip`), словаря `hunspell-ru` и автоклонирование репозитория в `~/Документы/Fedora` (или `~/Documents/Fedora`) при его отсутствии.
+- [ ] **2.2.** Установка чистого Steam (`steam` и `steam-devices`), GameMode (с добавлением пользователя в группу `gamemode`), базовых утилит (`fish`, `kate`, `android-tools`), словаря `hunspell-ru` и автоклонирование репозитория в `~/Документы/Fedora` (или `~/Documents/Fedora`) при его отсутствии.
 - [ ] **2.3.** Подключение системного репозитория Flathub, настройка частоты дискретизации PipeWire (`default.clock.rate = 48000` на динамическом буфере без принудительного `min-quantum`) и исключение каталога `~/.local/share/Steam` из индексатора файлов KDE Baloo (с сохранением уже существующих исключённых папок).
 - [ ] **2.4.** Создание враппера `/usr/local/bin/nvgame` (с проверкой наличия аргументов при запуске):
   - Дискретная карта NVIDIA + `gamemoderun`
@@ -96,7 +96,7 @@
 
 ### Этап 3: Управление ноутбуком Acer Nitro V15-51 (`03_install_damx.sh`)
 
-- [ ] **3.1.** Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка `kernel-devel` и `kernel-devel-$(uname -r)` и компиляция `linuwu_sense` (с патчем `strncpy` -> `strscpy` для совместимости со свежими ядрами).
+- [ ] **3.1.** Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка `kernel-devel-$(uname -r)` и компиляция `linuwu_sense` (с патчем `strncpy` -> `strscpy` для совместимости со свежими ядрами).
 - [ ] **3.2.** Сначала поиск локального архива `DAMX-*.tar.xz` в `~/Документы` или `~/Documents` (исключая `damx-archives`), при его отсутствии — загрузка свежего релиза через GitHub API, а при недоступности API или ошибке загрузки — резервный поиск в `damx-archives` (либо ручная инструкция), установка, сохранение исходников в `/usr/src/linuwu-sense`, создание `/usr/local/libexec`, включение `linuwu-sense-rebuild.service` для пересборки `linuwu_sense` на новом ядре и перенос архива в `damx-archives`.
 - [ ] **3.3.** Ручная привязка кнопки Nitro на команду `DAMX` в настройках KDE Plasma.
 - [ ] **3.4.** **Перезагрузка** (15-секундный таймер по завершении этапа или пункт 5 меню) перед Этапом 4 (финальной диагностикой).
@@ -142,6 +142,7 @@
   lsmod | grep linuwu_sense
   ```
   *(Примечание: в выводе `systemctl list-unit-files` для `damx-daemon.service` в столбце `PRESET` может отображаться `disabled`, при этом сама служба при штатной работе активна и запущена. Также `linuwu-sense-rebuild.service` имеет тип `oneshot` без `RemainAfterExit=yes`, поэтому после успешного выполнения при загрузке его статус `inactive (dead)` является нормой.)*
+  *(Также в Этапе 4 перед пунктами диагностики выполняется проверка совпадения загруженного ядра (`uname -r`) со старшим установленным пакетом `kernel-core`: при расхождении выводится предупреждение о необходимости перезагрузки.)*
 
 ---
 
@@ -239,6 +240,6 @@
   cd ~/Документы/Fedora
   git status
   git add .
-  git commit -m "Update scripts to v60"
+  git commit -m "Update scripts to v61"
   git push origin main
   ```
