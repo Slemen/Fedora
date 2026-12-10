@@ -27,7 +27,7 @@ on_exit() {
     if [[ -n "$SUDO_PID" ]]; then
         kill "$SUDO_PID" 2>/dev/null || true
     fi
-    rm -rf "$WORK_DAMX"
+    rm -rf "$WORK_DAMX" "${WORK_DAMX}.tar.xz"
     if [[ $FINISHED -eq 0 && $rc -ne 0 ]]; then
         echo -e "\n${RED}[ОШИБКА] Скрипт остановлен на шаге: ${STEP}. Исправьте причину выше и запустите снова.${NC}" >&2
     fi
@@ -86,7 +86,7 @@ while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
     dnf_wait=$((dnf_wait + 3))
 done
 
-LATEST_INSTALLED_KERNEL=$(rpm -q --last kernel-core 2>/dev/null | head -n 1 | awk '{print $1}' | sed 's/^kernel-core-//' || true)
+LATEST_INSTALLED_KERNEL=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)
 RUNNING_KERNEL=$(uname -r)
 if [[ -n "$LATEST_INSTALLED_KERNEL" && "$LATEST_INSTALLED_KERNEL" != "$RUNNING_KERNEL" ]]; then
     echo -e "${RED}Ошибка: система работает на старом ядре (${RUNNING_KERNEL}), но установлено новое (${LATEST_INSTALLED_KERNEL}).${NC}" >&2
@@ -190,21 +190,27 @@ if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
 fi
 
 echo -e "${GREEN}Используется архив: ${LOCAL_ARCHIVE}${NC}"
-cp "$LOCAL_ARCHIVE" "$WORK_DAMX/damx.tar.xz"
+DAMX_STAGE_ARCHIVE="${WORK_DAMX}.tar.xz"
+cp "$LOCAL_ARCHIVE" "$DAMX_STAGE_ARCHIVE"
 
-if ! xz -t "$WORK_DAMX/damx.tar.xz" >/dev/null 2>&1; then
+if ! xz -t "$DAMX_STAGE_ARCHIVE" >/dev/null 2>&1; then
     echo -e "${RED}Файл ${LOCAL_ARCHIVE} повреждён или не является корректным архивом .tar.xz.${NC}" >&2
     exit 1
 fi
 
 STEP="распаковка, очистка старого DKMS и запуск установщика DAMX"
 echo -e "\n${YELLOW}[3/3] Распаковка и установка Div Acer Manager Max...${NC}"
-tar -xJf "$WORK_DAMX/damx.tar.xz" -C "$WORK_DAMX"
+tar -xJf "$DAMX_STAGE_ARCHIVE" -C "$WORK_DAMX"
 
 if command -v dkms >/dev/null 2>&1; then
-    for old_ver in $(dkms status 2>/dev/null | awk -F'[,:/]' '/linuwu_sense/ {gsub(/ /, "", $2); print $2}' | sort -u); do
-        sudo dkms remove "linuwu_sense/${old_ver}" --all 2>/dev/null || true
-    done
+    while IFS= read -r dkms_entry; do
+        [[ -n "$dkms_entry" ]] && sudo dkms remove "$dkms_entry" --all 2>/dev/null || true
+    done < <(dkms status 2>/dev/null | awk -F'[,:]' '/linuwu[-_]sense/ {
+        mod=$1; ver=$2;
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", mod);
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", ver);
+        if (mod != "" && ver != "") printf "%s/%s\n", mod, ver;
+    }' | sort -u)
 fi
 
 # Патч совместимости с ядрами, где strncpy заменён на strscpy
@@ -232,7 +238,23 @@ if ! sudo ./"$(basename "$INSTALL_SCRIPT")" </dev/tty; then
     exit 1
 fi
 
-LINUWU_SRC_FILE=$(find "$WORK_DAMX" -name "linuwu*sense.c" | head -n 1 || true); LINUWU_DIR=""; if [[ -n "$LINUWU_SRC_FILE" ]]; then d="$(dirname "$LINUWU_SRC_FILE")"; while [[ "$d" != "$WORK_DAMX" && "$d" != "/" ]]; do if [[ -f "$d/Makefile" ]]; then LINUWU_DIR="$d"; break; fi; d="$(dirname "$d")"; done; fi
+if command -v restorecon >/dev/null 2>&1; then
+    sudo restorecon -RF /usr/bin/DAMX /usr/local/bin/DAMX /usr/lib/systemd/system/damx* /etc/systemd/system/damx* 2>/dev/null || true
+fi
+
+LINUWU_SRC_FILE=$(find "$WORK_DAMX" -name "linuwu*sense.c" | head -n 1 || true)
+LINUWU_DIR=""
+if [[ -n "$LINUWU_SRC_FILE" ]]; then
+    d="$(dirname "$LINUWU_SRC_FILE")"
+    while [[ "$d" != "/" ]]; do
+        if [[ -f "$d/Makefile" ]]; then
+            LINUWU_DIR="$d"
+            break
+        fi
+        [[ "$d" == "$WORK_DAMX" ]] && break
+        d="$(dirname "$d")"
+    done
+fi
 if [[ -n "$LINUWU_DIR" && -f "$LINUWU_DIR/Makefile" ]]; then
     sudo rm -rf /usr/src/linuwu-sense
     sudo cp -r "$LINUWU_DIR" /usr/src/linuwu-sense
@@ -341,7 +363,7 @@ FINISHED=1
 ELAPSED_SEC=$(( SECONDS - START_TS ))
 ELAPSED_M=$(( ELAPSED_SEC / 60 ))
 ELAPSED_S=$(( ELAPSED_SEC % 60 ))
-SENSE_STATE="не загружен"
+SENSE_STATE="не загружен (активируется после перезагрузки)"
 lsmod | grep -q "^linuwu_sense" && SENSE_STATE="загружен в ядро"
 REBUILD_STATE="отключён"
 systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null && REBUILD_STATE="включён"

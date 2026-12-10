@@ -179,6 +179,8 @@ PY
     if [[ -n "$target_uid" && -S "/run/user/${target_uid}/bus" ]]; then
         run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" balooctl6 suspend || true
         run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" balooctl6 resume || true
+        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" balooctl6 check >/dev/null 2>&1 || true
+        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" systemctl --user restart kde-baloo.service 2>/dev/null || true
     fi
 fi
 
@@ -228,7 +230,11 @@ FONT_DIR="$USER_HOME/.local/share/fonts/JetBrainsMonoNerd"
 run_as_user mkdir -p "$FONT_DIR"
 
 FONTS_FAMILIES="$(run_as_user fc-list : family 2>/dev/null || true)"
-if ! grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_FAMILIES"; then
+has_nerd_files=0
+if compgen -G "${FONT_DIR}/*Nerd*" >/dev/null 2>&1 || compgen -G "${FONT_DIR}/JetBrainsMono*" >/dev/null 2>&1; then
+    has_nerd_files=1
+fi
+if ! grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_FAMILIES" && [[ "$has_nerd_files" -eq 0 ]]; then
     TMP_ZIP="$(mktemp --suffix=.zip)"
     curl -fL --progress-bar --connect-timeout 10 --speed-limit 10240 --speed-time 15 --max-time 180 --retry 3 --retry-delay 2 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o "$TMP_ZIP"
     unzip -t "$TMP_ZIP" >/dev/null

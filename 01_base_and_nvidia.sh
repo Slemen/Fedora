@@ -100,13 +100,13 @@ wait_nvidia_akmod() {
     local running_kver latest_kver target_kver
 
     running_kver="$(uname -r)"
-    latest_kver="$(rpm -q --last kernel-core 2>/dev/null | head -n 1 | awk '{print $1}' | sed 's/^kernel-core-//' || true)"
+    latest_kver="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
     target_kver="${latest_kver:-$running_kver}"
 
     sleep 5
 
     local initial_busy=0 initial_built=0
-    pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild)([[:space:]]|$)" >/dev/null 2>&1 && initial_busy=1
+    pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1 && initial_busy=1
     if rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver"; then
         initial_built=1
     fi
@@ -116,7 +116,7 @@ wait_nvidia_akmod() {
 
     while [[ $elapsed -lt $max_wait ]]; do
         local busy=0
-        if pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild)([[:space:]]|$)" >/dev/null 2>&1; then
+        if pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1; then
             busy=1
         fi
 
@@ -130,6 +130,11 @@ wait_nvidia_akmod() {
 
         if [[ -n "$fail_logs" && $busy -eq 0 ]]; then
             printf "\r${RED}[!] Обнаружен лог ошибки сборки akmods (%s). Проверьте /var/cache/akmods/.${NC}%20s\n" "$fail_logs" ""
+            return 1
+        fi
+
+        if [[ $built -eq 0 && $busy -eq 0 && $elapsed -ge 20 ]]; then
+            printf "\r${RED}[!] Сборка akmods завершилась, но модуль NVIDIA для ядра %s не найден. Проверьте /var/cache/akmods/.${NC}%20s\n" "$target_kver" ""
             return 1
         fi
 
@@ -179,21 +184,26 @@ configure_locale_and_timezone() {
     fi
     target_home="${target_home:-$HOME}"
 
-    sudo dnf install -y glibc-langpack-uk >/dev/null 2>&1 || true
+    sudo dnf install -y glibc-langpack-uk
 
     if [[ -f /etc/locale.conf ]]; then
         sudo sed -i '/^LC_TIME=/d' /etc/locale.conf
     fi
 
-    sudo localectl set-locale \
-        LANG="ru_RU.UTF-8" \
-        LC_NUMERIC="uk_UA.UTF-8" \
-        LC_MONETARY="uk_UA.UTF-8" \
-        LC_PAPER="uk_UA.UTF-8" \
-        LC_NAME="uk_UA.UTF-8" \
-        LC_ADDRESS="uk_UA.UTF-8" \
-        LC_TELEPHONE="uk_UA.UTF-8" \
-        LC_MEASUREMENT="uk_UA.UTF-8"
+    if localectl list-locales 2>/dev/null | grep -qi '^uk_UA\.utf8$'; then
+        sudo localectl set-locale \
+            LANG="ru_RU.UTF-8" \
+            LC_NUMERIC="uk_UA.UTF-8" \
+            LC_MONETARY="uk_UA.UTF-8" \
+            LC_PAPER="uk_UA.UTF-8" \
+            LC_NAME="uk_UA.UTF-8" \
+            LC_ADDRESS="uk_UA.UTF-8" \
+            LC_TELEPHONE="uk_UA.UTF-8" \
+            LC_MEASUREMENT="uk_UA.UTF-8"
+    else
+        printf "${YELLOW}[!] Локаль uk_UA.UTF-8 недоступна в системе; применяем только ru_RU.UTF-8.${NC}\n"
+        sudo localectl set-locale LANG="ru_RU.UTF-8"
+    fi
 
     sudo timedatectl set-timezone "Europe/Kyiv"
 
@@ -405,6 +415,7 @@ FEDORA_VER=$(rpm -E %fedora)
 sudo dnf install -y \
     "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VER}.noarch.rpm" \
     "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VER}.noarch.rpm"
+sudo dnf install -y rpmfusion-free-appstream-data rpmfusion-nonfree-appstream-data || true
 sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1 || true
 for repo_id in rpmfusion-free rpmfusion-free-updates rpmfusion-nonfree rpmfusion-nonfree-updates; do
     if dnf repolist --all 2>/dev/null | awk '{print $1}' | grep -qx "$repo_id"; then
@@ -441,17 +452,18 @@ configure_snapper_allow_users "$TARGET_USER"
 sudo systemctl enable --now snapper-cleanup.timer
 
 sudo mkdir -p /etc/dnf/libdnf5-plugins/actions.d
-if [[ ! -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]]; then
-    sudo tee /etc/dnf/libdnf5-plugins/actions.d/snapper.actions > /dev/null << 'EOF'
-pre_transaction::::/usr/bin/sh -c echo\ "tmp.cmd=$(ps\ -o\ command\ --no-headers\ -p\ '${pid}')"
-pre_transaction::::/usr/bin/sh -c echo\ "tmp.snapper_pre_number=$(snapper\ -c\ root\ create\ -t\ pre\ -c\ number\ -p\ -d\ '${tmp.cmd}')"
-post_transaction::::/usr/bin/sh -c if\ [\ -n\ "${tmp.snapper_pre_number}"\ ];\ then\ snapper\ -c\ root\ create\ -t\ post\ --pre-number\ "${tmp.snapper_pre_number}"\ -c\ number\ -d\ "${tmp.cmd}";\ fi
+sudo tee /etc/dnf/libdnf5-plugins/actions.d/snapper.actions > /dev/null << 'EOF'
+pre_transaction::::/usr/bin/sh -c echo "tmp.cmd=$(ps -o command --no-headers -p '${pid}')"
+pre_transaction::::/usr/bin/sh -c echo "tmp.snapper_pre_number=$(snapper -c root create -t pre -c number -p -d "${tmp.cmd}")"
+post_transaction::::/usr/bin/sh -c if [ -n "${tmp.snapper_pre_number}" ]; then snapper -c root create -t post --pre-number "${tmp.snapper_pre_number}" -c number -d "${tmp.cmd}"; fi
 EOF
-fi
 
 STEP="установка графического стека NVIDIA, Vulkan и Intel Media Driver"
 echo -e "\n${YELLOW}[4/8] Установка драйвера NVIDIA, CUDA, Vulkan и intel-media-driver...${NC}"
-run_inhibited sudo dnf install -y kernel-devel akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader intel-media-driver
+run_inhibited sudo dnf install -y kernel-devel akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-loader vulkan-tools mesa-demos intel-media-driver
+if dnf info intel-vpl-gpu-rt >/dev/null 2>&1; then
+    sudo dnf install -y intel-vpl-gpu-rt || true
+fi
 wait_nvidia_akmod
 
 STEP="применение ядерных твиков sysctl, CAKE + BBR и отключение энергосбережения Wi-Fi"

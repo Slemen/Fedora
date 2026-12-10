@@ -53,6 +53,13 @@ echo -e "${CYAN}================================================================
 echo -e "${CYAN}  ДИАГНОСТИКА СИСТЕМЫ FEDORA KDE ДЛЯ ACER NITRO V15-51 (16 ПУНКТОВ)   ${NC}"
 echo -e "${CYAN}======================================================================${NC}\n"
 
+RUNNING_KVER="$(uname -r)"
+LATEST_KVER="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
+if [[ -n "$LATEST_KVER" && "$LATEST_KVER" != "$RUNNING_KVER" ]]; then
+    echo -e "${RED}[!] ВНИМАНИЕ: Система работает на старом ядре (${RUNNING_KVER}), установлено новое (${LATEST_KVER}).${NC}"
+    echo -e "${RED}    Перезагрузите ноутбук (пункт 5 меню), иначе проверки NVIDIA, ntsync, iTCO_wdt и DAMX могут дать FAIL.${NC}\n"
+fi
+
 # 1. DNF5 и RPM Fusion
 has_rpmfusion_repo() {
     if dnf repolist --enabled 2>/dev/null | grep -qE 'rpmfusion-free|rpmfusion-nonfree'; then
@@ -61,12 +68,17 @@ has_rpmfusion_repo() {
     ls /etc/yum.repos.d/*rpmfusion*free*.repo /etc/yum.repos.d/*rpmfusion*nonfree*.repo >/dev/null 2>&1
 }
 
+appstream_extra=""
+if rpm -q rpmfusion-free-appstream-data >/dev/null 2>&1 && rpm -q rpmfusion-nonfree-appstream-data >/dev/null 2>&1; then
+    appstream_extra=" + AppStream-данные (Free/Nonfree)"
+fi
+
 if grep -q "^\[main\]" /etc/dnf/dnf.conf 2>/dev/null && \
    grep -q "defaultyes=True" /etc/dnf/dnf.conf 2>/dev/null && \
    grep -q "ip_resolve=4" /etc/dnf/dnf.conf 2>/dev/null && \
    grep -q "max_parallel_downloads=5" /etc/dnf/dnf.conf 2>/dev/null && \
    has_rpmfusion_repo; then
-    ok "1. DNF5 настроен ([main], defaultyes, IPv4, 5 потоков) и репозитории RPM Fusion подключены"
+    ok "1. DNF5 настроен ([main], defaultyes, IPv4, 5 потоков) и репозитории RPM Fusion подключены${appstream_extra}"
 else
     fail "1. Настройки DNF5 или репозитории RPM Fusion не активны"
 fi
@@ -77,7 +89,7 @@ if [[ -f /etc/snapper/configs/root ]]; then
 if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
     snapper_user_ok=1
 else
-    allow_users_val="$( { sudo awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || snapper --config root get-config 2>/dev/null | awk -F"|" '/^ALLOW_USERS/{gsub(/^[ 	]+|[ 	]+$/, "", $2); print $2; exit}'; } || true)"
+    allow_users_val="$( { sudo awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || snapper --config root get-config 2>/dev/null | awk -F"|" '/^ALLOW_USERS/{gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2; exit}'; } || true)"
     for u in ${allow_users_val//,/ }; do
         if [[ "$u" == "$TARGET_USER" ]]; then
             snapper_user_ok=1
@@ -99,7 +111,7 @@ fi
 
 # 3. Графический стек (NVIDIA + intel-media-driver + Vulkan с учётом RTD3)
 nvidia_ok=0
-if lsmod | grep -qE "^nvidia(_drm|_modeset)?"; then
+if lsmod | grep -qE "^nvidia(_drm|_modeset)? "; then
 nvidia_ok=1
 elif command -v nvidia-smi >/dev/null 2>&1; then
 if nvidia-smi -L >/dev/null 2>&1 || { sleep 1; nvidia-smi -L >/dev/null 2>&1; }; then
@@ -107,10 +119,14 @@ if nvidia-smi -L >/dev/null 2>&1 || { sleep 1; nvidia-smi -L >/dev/null 2>&1; };
 fi
 fi
 
-if [[ "$nvidia_ok" -eq 1 ]] && rpm -q intel-media-driver >/dev/null 2>&1 && rpm -q vulkan-loader >/dev/null 2>&1; then
-    ok "3. Графический стек активен (NVIDIA + intel-media-driver + Vulkan)"
+if [[ "$nvidia_ok" -eq 1 ]] && \
+   rpm -q intel-media-driver >/dev/null 2>&1 && \
+   rpm -q vulkan-loader >/dev/null 2>&1 && \
+   rpm -q vulkan-tools >/dev/null 2>&1 && \
+   rpm -q mesa-demos >/dev/null 2>&1; then
+    ok "3. Графический стек активен (NVIDIA + intel-media-driver + Vulkan + vulkan-tools + mesa-demos)"
 else
-    fail "3. Драйвер NVIDIA не активен или отсутствуют intel-media-driver / vulkan-loader"
+    fail "3. Драйвер NVIDIA не активен или отсутствуют intel-media-driver / vulkan-loader / vulkan-tools / mesa-demos"
 fi
 
 # 4. ZRAM

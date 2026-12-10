@@ -159,7 +159,7 @@ while true; do
     clear
     local_user="$(resolve_target_user)"
     running_kver="$(uname -r)"
-    latest_kver="$(rpm -q --last kernel-core 2>/dev/null | head -n 1 | awk '{print $1}' | sed 's/^kernel-core-//' || true)"
+    latest_kver="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
     latest_kver="${latest_kver:-$running_kver}"
     fedora_rel="$(rpm -E %fedora 2>/dev/null || echo '?')"
     free_root="$(df -h / 2>/dev/null | awk 'NR==2 {print $4}' || echo '?')"
