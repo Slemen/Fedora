@@ -110,7 +110,7 @@ sudo dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gst
 
 STEP="установка Steam, GameMode, утилит и словаря"
 echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, Fish, Kate, ADB и Hunspell-RU...${NC}"
-sudo dnf install -y steam steam-devices gamemode fish nano-default-editor kate android-tools hunspell-ru
+sudo dnf install -y steam steam-devices gamemode gamemode.i686 fish nano-default-editor kate android-tools hunspell-ru
 sudo usermod -aG gamemode "$TARGET_USER"
 
 DOCS_BASE="$USER_HOME/Документы"
