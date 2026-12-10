@@ -21,6 +21,17 @@ PARENT_PID=$$
 WORK_DAMX="/tmp/damx_install"
 ORIG_DIR="$(pwd)"
 
+format_duration() {
+    local total=$1
+    local m=$(( total / 60 ))
+    local s=$(( total % 60 ))
+    if [[ $m -gt 0 ]]; then
+        printf '%dм %dс' "$m" "$s"
+    else
+        printf '%dс' "$s"
+    fi
+}
+
 on_exit() {
     local rc=$?
     cd "$ORIG_DIR" 2>/dev/null || cd /tmp
@@ -44,6 +55,20 @@ resolve_target_user() {
         fi
     fi
     printf '%s' "$candidate"
+}
+
+wait_for_dnf_lock() {
+    local max_wait=120
+    local dnf_wait=0
+    while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
+        if [[ $dnf_wait -ge $max_wait ]]; then
+            echo -e "${RED}Ошибка: пакетный менеджер DNF/DNF5 занят более ${max_wait} сек. Дождитесь завершения и повторите.${NC}" >&2
+            return 1
+        fi
+        echo -e "${YELLOW}Ожидание освобождения пакетного менеджера DNF5 (${dnf_wait}/${max_wait}с)...${NC}"
+        sleep 3
+        dnf_wait=$((dnf_wait + 3))
+    done
 }
 
 if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
@@ -75,16 +100,7 @@ run_as_user() {
     fi
 }
 
-dnf_wait=0
-while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
-    if [[ $dnf_wait -ge 30 ]]; then
-        echo -e "${RED}Ошибка: пакетный менеджер DNF занят более 30 сек. Дождитесь завершения и повторите.${NC}" >&2
-        exit 1
-    fi
-    echo -e "${YELLOW}Ожидание освобождения пакетного менеджера DNF5 (${dnf_wait}/30с)...${NC}"
-    sleep 3
-    dnf_wait=$((dnf_wait + 3))
-done
+wait_for_dnf_lock
 
 LATEST_INSTALLED_KERNEL=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)
 RUNNING_KERNEL=$(uname -r)
@@ -104,7 +120,12 @@ echo -e "${CYAN}================================================================
 
 STEP="установка сборочных зависимостей"
 echo -e "\n${YELLOW}[1/3] Установка зависимостей для сборки модуля ядра linuwu_sense (${RUNNING_KERNEL})...${NC}"
-sudo dnf install -y "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
+if dnf repoquery "kernel-devel-${RUNNING_KERNEL}" >/dev/null 2>&1; then
+    sudo dnf install -y "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
+else
+    echo -e "${YELLOW}[!] Пакет kernel-devel-${RUNNING_KERNEL} не найден в репозиториях, пробуем установить актуальный kernel-devel...${NC}"
+    sudo dnf install -y kernel-devel kernel-headers gcc make tar xz
+fi
 
 STEP="поиск или автозагрузка архива DAMX"
 echo -e "\n${YELLOW}[2/3] Поиск локального архива DAMX-*.tar.xz или автозагрузка с GitHub...${NC}"
@@ -199,6 +220,7 @@ if ! xz -t "$DAMX_STAGE_ARCHIVE" >/dev/null 2>&1; then
 fi
 
 STEP="распаковка, очистка старого DKMS и запуск установщика DAMX"
+STEP_TS=$SECONDS
 echo -e "\n${YELLOW}[3/3] Распаковка и установка Div Acer Manager Max...${NC}"
 tar -xJf "$DAMX_STAGE_ARCHIVE" -C "$WORK_DAMX"
 
@@ -213,9 +235,8 @@ if command -v dkms >/dev/null 2>&1; then
     }' | sort -u)
 fi
 
-# Патч совместимости с ядрами, где strncpy заменён на strscpy
 if grep -rq "strscpy(" "/lib/modules/${RUNNING_KERNEL}/build/include/linux/string.h" 2>/dev/null; then
-    find "$WORK_DAMX" -path "*/linuwu*" \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/\bstrncpy(/strscpy(/g' {} +
+    find "$WORK_DAMX" -path "*/linuwu*" \( -name "*.c" -o -name "*.h" \) -exec sed -i -E 's/\bstrncpy\(/strscpy(/g' {} +
 fi
 
 DAMX_ROOT="$(find "$WORK_DAMX" -mindepth 1 -maxdepth 2 -type d \( -iname "*damx*" -o -iname "*acer*manager*" \) | head -n 1 || true)"
@@ -286,6 +307,7 @@ EOF
 [Unit]
 Description=Rebuild and load linuwu_sense kernel module for new kernel
 After=local-fs.target
+Before=damx-daemon.service
 ConditionPathExists=/usr/src/linuwu-sense/Makefile
 
 [Service]
@@ -318,6 +340,7 @@ if [[ "$LOCAL_ARCHIVE" != "$DEST_ARCHIVE" ]]; then
     fi
     echo -e "${CYAN}Архив перемещён в ${ARCHIVE_STORE} для последующей пересборки при обновлении ядра.${NC}"
 fi
+echo -e "${GREEN}✔ Установка и настройка DAMX выполнены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
 graceful_reboot() {
     local target_user="${TARGET_USER:-${SUDO_USER:-$USER}}"
@@ -345,7 +368,7 @@ prompt_reboot_timer() {
 
     read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
 
-    echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для возврата в меню): ${NC}"
+    echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для отмены перезагрузки): ${NC}"
     if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
         if [[ "$reply" =~ ^[NnНн]$ ]]; then
             echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"

@@ -19,6 +19,17 @@ START_TS=$SECONDS
 SUDO_PID=""
 PARENT_PID=$$
 
+format_duration() {
+    local total=$1
+    local m=$(( total / 60 ))
+    local s=$(( total % 60 ))
+    if [[ $m -gt 0 ]]; then
+        printf '%dм %dс' "$m" "$s"
+    else
+        printf '%dс' "$s"
+    fi
+}
+
 on_exit() {
     local rc=$?
     if [[ -n "$SUDO_PID" ]]; then
@@ -111,6 +122,7 @@ wait_nvidia_akmod() {
         initial_built=1
     fi
     if [[ $initial_built -eq 0 && $initial_busy -eq 0 ]] && command -v akmods >/dev/null 2>&1; then
+        sudo mkdir -p /var/cache/akmods
         sudo akmods --kernels "$target_kver" >/var/cache/akmods/nitro-build-"${target_kver}".log 2>&1 &
     fi
 
@@ -129,7 +141,8 @@ wait_nvidia_akmod() {
         fi
 
         if [[ -n "$fail_logs" && $busy -eq 0 ]]; then
-            printf "\r${RED}[!] Обнаружен лог ошибки сборки akmods (%s). Проверьте /var/cache/akmods/.${NC}%20s\n" "$fail_logs" ""
+            printf "\r${RED}[!] Обнаружен лог ошибки сборки akmods (%s). Хвост лога:${NC}%20s\n" "$fail_logs" ""
+            tail -n 15 "$fail_logs" 2>/dev/null || true
             return 1
         fi
 
@@ -190,7 +203,7 @@ configure_locale_and_timezone() {
         sudo sed -i '/^LC_TIME=/d' /etc/locale.conf
     fi
 
-    if localectl list-locales 2>/dev/null | grep -qi '^uk_UA\.utf8$'; then
+    if localectl list-locales 2>/dev/null | grep -qiE '^uk_UA\.utf-?8$'; then
         sudo localectl set-locale \
             LANG="ru_RU.UTF-8" \
             LC_NUMERIC="uk_UA.UTF-8" \
@@ -200,9 +213,15 @@ configure_locale_and_timezone() {
             LC_ADDRESS="uk_UA.UTF-8" \
             LC_TELEPHONE="uk_UA.UTF-8" \
             LC_MEASUREMENT="uk_UA.UTF-8"
+        if ! grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' /etc/locale.conf 2>/dev/null; then
+            echo 'LC_MONETARY="uk_UA.UTF-8"' | sudo tee -a /etc/locale.conf >/dev/null
+        fi
     else
         printf "${YELLOW}[!] Локаль uk_UA.UTF-8 недоступна в системе; применяем только ru_RU.UTF-8.${NC}\n"
         sudo localectl set-locale LANG="ru_RU.UTF-8"
+    fi
+    if [[ -f /etc/locale.conf ]]; then
+        sudo sed -i '/^LC_TIME=/d' /etc/locale.conf
     fi
 
     sudo timedatectl set-timezone "Europe/Kyiv"
@@ -242,15 +261,19 @@ configure_snapper_allow_users() {
 import pathlib, re, sys
 
 cfg_path = pathlib.Path(sys.argv[1])
-desired = [u.strip() for u in sys.argv[2].split(",") if u.strip() and u.strip() != "root"]
+desired = [u.strip() for u in sys.argv[2].split(",") if u.strip() and u.strip() != "root" and "<" not in u and ">" not in u]
 if not desired:
     sys.exit(0)
 
-text = cfg_path.read_text(encoding="utf-8")
+text = cfg_path.read_text(encoding="utf-8", errors="replace")
 match = re.search(r'(?m)^\s*ALLOW_USERS\s*=\s*"([^"]*)"', text)
 current = []
 if match:
-    current = [u.strip() for u in match.group(1).split(",") if u.strip() and u.strip() != "root"]
+    current = [
+        u.strip()
+        for u in re.split(r'[,\s]+', match.group(1))
+        if u.strip() and u.strip() != "root" and "<" not in u and ">" not in u
+    ]
 
 merged = list(dict.fromkeys(current + desired))
 new_line = f'ALLOW_USERS="{",".join(merged)}"'
@@ -262,6 +285,20 @@ else:
 
 cfg_path.write_text(text, encoding="utf-8")
 PY
+}
+
+wait_for_dnf_lock() {
+    local max_wait=120
+    local dnf_wait=0
+    while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
+        if [[ $dnf_wait -ge $max_wait ]]; then
+            echo -e "${RED}Ошибка: пакетный менеджер DNF/DNF5 занят более ${max_wait} сек. Дождитесь завершения и повторите.${NC}" >&2
+            return 1
+        fi
+        echo -e "${YELLOW}Ожидание освобождения пакетного менеджера DNF5 (${dnf_wait}/${max_wait}с)...${NC}"
+        sleep 3
+        dnf_wait=$((dnf_wait + 3))
+    done
 }
 
 if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
@@ -291,16 +328,7 @@ if ! curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.
     exit 1
 fi
 
-dnf_wait=0
-while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
-    if [[ $dnf_wait -ge 30 ]]; then
-        echo -e "${RED}Ошибка: пакетный менеджер DNF занят более 30 сек. Дождитесь завершения и повторите.${NC}" >&2
-        exit 1
-    fi
-    echo -e "${YELLOW}Ожидание освобождения пакетного менеджера DNF5 (${dnf_wait}/30с)...${NC}"
-    sleep 3
-    dnf_wait=$((dnf_wait + 3))
-done
+wait_for_dnf_lock
 
 sudo -v
 ( while kill -0 "$PARENT_PID" 2>/dev/null; do sleep 50; sudo -n true 2>/dev/null || exit 0; done ) >/dev/null 2>&1 &
@@ -361,7 +389,7 @@ prompt_reboot_timer() {
 
     read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
 
-    echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для возврата в меню): ${NC}"
+    echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для отмены перезагрузки): ${NC}"
     if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
         if [[ "$reply" =~ ^[NnНн]$ ]]; then
             echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
@@ -393,7 +421,7 @@ for param in "defaultyes=True" "ip_resolve=4" "max_parallel_downloads=5"; do
 import sys, pathlib, re
 path, key, val = sys.argv[1], sys.argv[2], sys.argv[3]
 p = pathlib.Path(path)
-lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+lines = p.read_text(encoding="utf-8", errors="replace").splitlines() if p.exists() else []
 pattern = re.compile(rf"^\s*{re.escape(key)}\s*=")
 replaced = False
 out = []
@@ -430,6 +458,7 @@ for rawhide_repo in rpmfusion-free-rawhide rpmfusion-nonfree-rawhide; do
 done
 
 STEP="обновление системы, локаль/часовой пояс и настройка Btrfs Assistant + Snapper"
+STEP_TS=$SECONDS
 echo -e "\n${YELLOW}[3/8] Настройка локали/часового пояса, обновление системы и Snapper...${NC}"
 configure_locale_and_timezone
 run_inhibited sudo dnf upgrade -y --refresh
@@ -456,14 +485,17 @@ pre_transaction::::/usr/bin/sh -c echo "tmp.cmd=$(ps -o command --no-headers -p 
 pre_transaction::::/usr/bin/sh -c echo "tmp.snapper_pre_number=$(snapper -c root create -t pre -c number -p -d "${tmp.cmd}")"
 post_transaction::::/usr/bin/sh -c if [ -n "${tmp.snapper_pre_number}" ]; then snapper -c root create -t post --pre-number "${tmp.snapper_pre_number}" -c number -d "${tmp.cmd}"; fi
 EOF
+echo -e "${GREEN}✔ Обновление системы, локаль и Snapper настроены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
 STEP="установка графического стека NVIDIA, Vulkan и Intel Media Driver"
+STEP_TS=$SECONDS
 echo -e "\n${YELLOW}[4/8] Установка драйвера NVIDIA, CUDA, Vulkan и intel-media-driver...${NC}"
 run_inhibited sudo dnf install -y kernel-devel akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-tools mesa-demos intel-media-driver
 if dnf info intel-vpl-gpu-rt >/dev/null 2>&1; then
     sudo dnf install -y intel-vpl-gpu-rt || true
 fi
 wait_nvidia_akmod
+echo -e "${GREEN}✔ Графический стек NVIDIA и сборка модуля завершены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
 STEP="применение ядерных твиков sysctl, CAKE + BBR и отключение энергосбережения Wi-Fi"
 echo -e "\n${YELLOW}[5/8] Применение ядерных твиков sysctl (CAKE + BBR) и Wi-Fi powersave off...${NC}"
@@ -546,7 +578,7 @@ echo -e "${GREEN}===============================================================
 echo -e "${CYAN}  Сводка Этапа 1:${NC}"
 REPO_INF="не клонирован"
 [[ -d "$REPO_TARGET/.git" ]] && REPO_INF="склонирован ($REPO_TARGET)"
-SNAP_NUM="$(sudo -n snapper -c root list 2>/dev/null | awk -F'|' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {n=$1} END{gsub(/ /,"",n); print n}' || true)"
+SNAP_NUM="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {n=$1} END{gsub(/ /,"",n); print n}' || true)"
 echo -e "    • Время выполнения : ${ELAPSED_M}м ${ELAPSED_S}с"
 echo -e "    • Драйвер NVIDIA   : akmod-nvidia ${NV_VER}"
 echo -e "    • Сеть и время     : ${NET_ALGO} | TZ: ${TZ_NOW}"

@@ -21,6 +21,17 @@ PARENT_PID=$$
 TMP_TAR=""
 TMP_ZIP=""
 
+format_duration() {
+    local total=$1
+    local m=$(( total / 60 ))
+    local s=$(( total % 60 ))
+    if [[ $m -gt 0 ]]; then
+        printf '%dм %dс' "$m" "$s"
+    else
+        printf '%dс' "$s"
+    fi
+}
+
 on_exit() {
     local rc=$?
     rm -f "$TMP_TAR" "$TMP_ZIP"
@@ -43,6 +54,20 @@ resolve_target_user() {
         fi
     fi
     printf '%s' "$candidate"
+}
+
+wait_for_dnf_lock() {
+    local max_wait=120
+    local dnf_wait=0
+    while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
+        if [[ $dnf_wait -ge $max_wait ]]; then
+            echo -e "${RED}Ошибка: пакетный менеджер DNF/DNF5 занят более ${max_wait} сек. Дождитесь завершения и повторите.${NC}" >&2
+            return 1
+        fi
+        echo -e "${YELLOW}Ожидание освобождения пакетного менеджера DNF5 (${dnf_wait}/${max_wait}с)...${NC}"
+        sleep 3
+        dnf_wait=$((dnf_wait + 3))
+    done
 }
 
 if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
@@ -80,16 +105,7 @@ if ! curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.
     exit 1
 fi
 
-dnf_wait=0
-while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
-    if [[ $dnf_wait -ge 30 ]]; then
-        echo -e "${RED}Ошибка: пакетный менеджер DNF занят более 30 сек. Дождитесь завершения и повторите.${NC}" >&2
-        exit 1
-    fi
-    echo -e "${YELLOW}Ожидание освобождения пакетного менеджера DNF5 (${dnf_wait}/30с)...${NC}"
-    sleep 3
-    dnf_wait=$((dnf_wait + 3))
-done
+wait_for_dnf_lock
 
 sudo -v
 ( while kill -0 "$PARENT_PID" 2>/dev/null; do sleep 50; sudo -n true 2>/dev/null || exit 0; done ) >/dev/null 2>&1 &
@@ -100,6 +116,7 @@ echo -e "${CYAN}  ЭТАП 2: КОДЕКИ, STEAM, GAMEMODE, NVGAME И ТЕРМ�
 echo -e "${CYAN}======================================================================${NC}"
 
 STEP="установка мультимедиа-кодеков и драйвера VA-API"
+STEP_TS=$SECONDS
 echo -e "\n${YELLOW}[1/5] Установка полных кодеков FFmpeg, GStreamer и libva-nvidia-driver...${NC}"
 if rpm -q ffmpeg-free >/dev/null 2>&1; then
     sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing
@@ -107,8 +124,10 @@ else
     sudo dnf install -y ffmpeg
 fi
 sudo dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav libva-nvidia-driver libfreeaptx libldac fdk-aac
+echo -e "${GREEN}✔ Кодеки FFmpeg, GStreamer и VA-API установлены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
 STEP="установка Steam, GameMode, утилит и словаря"
+STEP_TS=$SECONDS
 echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, Fish, Kate, ADB и Hunspell-RU...${NC}"
 sudo dnf install -y steam gamemode gamemode.i686 fish nano-default-editor kate android-tools hunspell-ru
 sudo usermod -aG gamemode "$TARGET_USER"
@@ -120,6 +139,7 @@ if [[ ! -d "$REPO_TARGET" && ! -d "$USER_HOME/Fedora" ]]; then
     run_as_user mkdir -p "$DOCS_BASE"
     run_as_user env GIT_TERMINAL_PROMPT=0 timeout 30 git clone https://github.com/Slemen/Fedora.git "$REPO_TARGET" >/dev/null 2>&1 || true
 fi
+echo -e "${GREEN}✔ Steam, GameMode и утилиты установлены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
 STEP="настройка звука PipeWire и враппера nvgame"
 echo -e "\n${YELLOW}[3/5] Настройка PipeWire, исключения Steam в Baloo и nvgame...${NC}"
@@ -128,7 +148,6 @@ run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.
 if command -v flatpak >/dev/null 2>&1; then
     sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 fi
-
 
 run_as_user tee "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" > /dev/null << 'EOF'
 context.properties = {
@@ -140,7 +159,7 @@ if command -v balooctl6 >/dev/null 2>&1; then
     baloo_rc="$USER_HOME/.config/baloofilerc"
     steam_exclude_entry="${USER_HOME}/.local/share/Steam/"
     steam_exclude_line="exclude folders[\$e]=${steam_exclude_entry}"
-    if [[ ! -f "$baloo_rc" ]]; then
+    if [[ ! -s "$baloo_rc" ]]; then
         printf '[General]\ndbVersion=2\n%s\n' "$steam_exclude_line" | run_as_user tee "$baloo_rc" >/dev/null
     else
         run_as_user python3 - "$baloo_rc" "$steam_exclude_entry" "$steam_exclude_line" << 'PY'
@@ -150,7 +169,7 @@ p = pathlib.Path(sys.argv[1])
 steam_dir = sys.argv[2]
 default_line = sys.argv[3]
 
-lines = p.read_text(encoding="utf-8").splitlines()
+lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
 replaced = False
 out = []
 
@@ -177,10 +196,10 @@ PY
     fi
     target_uid="$(id -u "$TARGET_USER" 2>/dev/null || true)"
     if [[ -n "$target_uid" && -S "/run/user/${target_uid}/bus" ]]; then
-        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" balooctl6 suspend || true
-        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" balooctl6 resume || true
-        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" balooctl6 check >/dev/null 2>&1 || true
-        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" systemctl --user restart kde-baloo.service 2>/dev/null || true
+        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" \
+            systemctl --user restart kde-baloo.service 2>/dev/null || \
+        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" \
+            balooctl6 check >/dev/null 2>&1 || true
     fi
 fi
 
@@ -204,11 +223,17 @@ export DXVK_STATE_CACHE=1
 export DXVK_STATE_CACHE_PATH="$HOME/.cache/nvidia"
 
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" "$DXVK_STATE_CACHE_PATH"
-exec gamemoderun "$@"
+
+if command -v gamemoderun >/dev/null 2>&1; then
+    exec gamemoderun "$@"
+else
+    exec "$@"
+fi
 EOF
 sudo chmod +x /usr/local/bin/nvgame
 
 STEP="установка Starship, шрифта JetBrainsMono Nerd Font и настройка Fish / Konsole / Nano"
+STEP_TS=$SECONDS
 echo -e "\n${YELLOW}[4/5] Установка Starship, JetBrainsMono Nerd Font и настройка Fish + Konsole...${NC}"
 if ! command -v starship >/dev/null 2>&1; then
     echo ">>> Установка Starship из релизов GitHub..."
@@ -428,6 +453,7 @@ bind ^S savefile main
 include "/usr/share/nano/*.nanorc"
 EOF
 sudo install -m 0644 -o root -g root "$USER_HOME/.nanorc" /root/.nanorc
+echo -e "${GREEN}✔ Starship, шрифт Nerd Font и оболочка Fish настроены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
 STEP="смена оболочки пользователя на Fish"
 echo -e "\n${YELLOW}[5/5] Назначение /usr/bin/fish оболочкой по умолчанию для пользователя ${TARGET_USER}...${NC}"
@@ -467,7 +493,7 @@ prompt_reboot_timer() {
 
     read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
 
-    echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для возврата в меню): ${NC}"
+    echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для отмены перезагрузки): ${NC}"
     if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
         if [[ "$reply" =~ ^[NnНн]$ ]]; then
             echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
@@ -498,5 +524,5 @@ echo -e "${GREEN}===============================================================
 echo -e "${CYAN}  Сводка Этапа 2:${NC}"
 echo -e "    • Время выполнения : ${ELAPSED_M}м ${ELAPSED_S}с"
 echo -e "    • Мультимедиа/игры : ffmpeg ${FFMPEG_VER} | враппер /usr/local/bin/nvgame"
-echo -e "    • Оболочка и репо  : Fish (/usr/bin/fish) + Konsole | ~/Fedora: ${REPO_STATUS}"
+echo -e "    • Оболочка и репо  : Fish (/usr/bin/fish) + Konsole | Репо: ${REPO_STATUS}"
 prompt_reboot_timer

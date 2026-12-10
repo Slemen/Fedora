@@ -23,8 +23,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="/tmp/fedora_slemen_post"
 
 cleanup() {
-    rm -rf "$WORK_DIR"
-    [[ "${BASH_SOURCE[0]}" == /tmp/* ]] && rm -f "${BASH_SOURCE[0]}"
+    rm -rf "$WORK_DIR" 2>/dev/null || true
+    if [[ "${BASH_SOURCE[0]}" == /tmp/* && -f "${BASH_SOURCE[0]}" ]]; then
+        rm -f "${BASH_SOURCE[0]}" 2>/dev/null || true
+    fi
 }
 trap cleanup EXIT
 
@@ -66,6 +68,30 @@ resolve_target_user() {
         fi
     fi
     printf '%s' "$candidate"
+}
+
+get_power_info() {
+    local on_ac=0
+    local bat_cap=""
+    local ps_dir
+    for ps_dir in /sys/class/power_supply/*; do
+        [[ -d "$ps_dir" ]] || continue
+        local p_type=""
+        p_type="$(cat "$ps_dir/type" 2>/dev/null || true)"
+        if [[ "$p_type" == "Mains" ]]; then
+            [[ "$(cat "$ps_dir/online" 2>/dev/null || true)" == "1" ]] && on_ac=1
+        elif [[ "$p_type" == "Battery" && -z "$bat_cap" ]]; then
+            bat_cap="$(cat "$ps_dir/capacity" 2>/dev/null || true)"
+        fi
+    done
+
+    if [[ $on_ac -eq 1 ]]; then
+        printf 'AC%s' "${bat_cap:+ (${bat_cap}%)}"
+    elif [[ -n "$bat_cap" ]]; then
+        printf 'BAT (%s%%)' "$bat_cap"
+    else
+        printf 'н/д'
+    fi
 }
 
 graceful_reboot() {
@@ -137,22 +163,22 @@ wait_for_menu_return() {
 }
 
 get_snapper_info() {
-if [[ ! -f /etc/snapper/configs/root ]]; then
-    printf 'не настроен'
-return 0
-fi
-if sudo -n true >/dev/null 2>&1; then
-local last_line
-last_line="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {line=$0} END{print line}')"
-if [[ -n "$last_line" ]]; then
-local num date_str
-num="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' <<< "$last_line")"
-date_str="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $4); print $4}' <<< "$last_line")"
-printf '#%s (%s)' "$num" "${date_str:-без даты}"
-return 0
-fi
-fi
-printf 'Snapper: требует sudo'
+    if [[ ! -f /etc/snapper/configs/root ]]; then
+        printf 'не настроен'
+        return 0
+    fi
+    if sudo -n true >/dev/null 2>&1; then
+        local last_line
+        last_line="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {line=$0} END{print line}')"
+        if [[ -n "$last_line" ]]; then
+            local num date_str
+            num="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' <<< "$last_line")"
+            date_str="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $4); print $4}' <<< "$last_line")"
+            printf '#%s (%s)' "$num" "${date_str:-без даты}"
+            return 0
+        fi
+    fi
+    printf 'Snapper: требует sudo'
 }
 
 while true; do
@@ -165,6 +191,8 @@ while true; do
     free_root="$(df -h / 2>/dev/null | awk 'NR==2 {print $4}' || echo '?')"
     up_str="$(uptime -p 2>/dev/null | sed 's/^up //' || true)"
     snap_info="$(get_snapper_info)"
+    power_info="$(get_power_info)"
+    nv_ver="$(rpm -q --queryformat '%{VERSION}' akmod-nvidia 2>/dev/null || true)"
 
     nvidia_loaded=0
     if lsmod | grep -qE "^nvidia(_drm|_modeset)?\b"; then
@@ -175,27 +203,30 @@ while true; do
     akmod_installed=0
     rpm -q akmod-nvidia >/dev/null 2>&1 && akmod_installed=1
     s1_files_ok=0
-    if [[ -f /etc/sysctl.d/99-nitro-tweaks.conf ]] &&        [[ -f /etc/snapper/configs/root ]] &&        [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] &&        [[ -f /etc/modprobe.d/watchdog.conf ]]; then
+    if [[ -f /etc/sysctl.d/99-nitro-tweaks.conf ]] && \
+       [[ -f /etc/snapper/configs/root ]] && \
+       [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && \
+       [[ -f /etc/modprobe.d/watchdog.conf ]]; then
         s1_files_ok=1
     fi
 
     S1="[ ]"
-    gpu_status="не настроен"
+    gpu_status="NVIDIA: не настроен"
     if [[ $akmod_installed -eq 1 && $s1_files_ok -eq 1 ]]; then
         if [[ $nvidia_loaded -eq 1 && "$running_kver" == "$latest_kver" ]]; then
             S1="${GREEN}[✓]${NC}"
-            gpu_status="NVIDIA загружен"
+            gpu_status="NVIDIA${nv_ver:+ $nv_ver}: активен"
         else
             S1="${YELLOW}[↻]${NC}"
             if [[ "$running_kver" != "$latest_kver" ]]; then
-                gpu_status="ждёт ребут (ядро ${latest_kver})"
+                gpu_status="NVIDIA: ждёт ребут (ядро ${latest_kver})"
             else
-                gpu_status="ждёт ребут (модуль NVIDIA)"
+                gpu_status="NVIDIA${nv_ver:+ $nv_ver}: ждёт ребут (модуль не загружен)"
             fi
         fi
     elif [[ $akmod_installed -eq 1 || $s1_files_ok -eq 1 ]]; then
         S1="${YELLOW}[↻]${NC}"
-        gpu_status="частично настроен"
+        gpu_status="NVIDIA: настроен частично (повторите Этап 1)"
     fi
 
     user_shell="$(getent passwd "$local_user" 2>/dev/null | cut -d: -f7 || true)"
@@ -209,7 +240,8 @@ while true; do
 
     S2="[ ]"
     if [[ $s2_bins_ok -eq 1 ]]; then
-        if [[ "$user_shell" == "/usr/bin/fish" ]] &&            ( [[ "$current_shell" == "/usr/bin/fish" ]] || [[ "$parent_comm" == "fish" ]] || [[ -f "${local_home:-$HOME}/.local/share/konsole/Fish.profile" ]] ); then
+        if [[ "$user_shell" == "/usr/bin/fish" ]] && \
+           ( [[ "$current_shell" == "/usr/bin/fish" ]] || [[ "$parent_comm" == "fish" ]] || [[ -f "${local_home:-$HOME}/.local/share/konsole/Fish.profile" ]] ); then
             S2="${GREEN}[✓]${NC}"
         else
             S2="${YELLOW}[↻]${NC}"
@@ -226,32 +258,51 @@ while true; do
     [[ -d /usr/src/linuwu-sense ]] && linuwu_src_ok=1
 
     S3="[ ]"
-    sense_status="не установлен"
+    sense_status="DAMX (кулеры/батарея): не установлен"
     if [[ $damx_installed -eq 1 && $linuwu_loaded -eq 1 ]]; then
         S3="${GREEN}[✓]${NC}"
-        sense_status="linuwu_sense активен"
+        sense_status="DAMX (кулеры/батарея): активен"
     elif [[ $damx_installed -eq 1 && $linuwu_src_ok -eq 1 ]]; then
         S3="${YELLOW}[↻]${NC}"
-        sense_status="ждёт ребут / загрузку модуля"
+        sense_status="DAMX: ждёт ребут (модуль ядра не загружен)"
     elif [[ $damx_installed -eq 1 || $linuwu_src_ok -eq 1 ]]; then
         S3="${YELLOW}[↻]${NC}"
-        sense_status="установлен частично"
+        sense_status="DAMX: установлен частично (повторите Этап 3)"
+    fi
+
+    S4="   "
+    verify_note=""
+    STATUS_FILE="${XDG_RUNTIME_DIR:-/tmp}/fedora_verify_last.status"
+    if [[ -f "$STATUS_FILE" ]]; then
+        v_raw="$(head -n 1 "$STATUS_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
+        if [[ "$v_raw" =~ ^([0-9]+)/([0-9]+)$ ]]; then
+            v_pass="${BASH_REMATCH[1]}"
+            v_total="${BASH_REMATCH[2]}"
+            if [[ "$v_total" -gt 0 && "$v_pass" -eq "$v_total" ]]; then
+                S4="${GREEN}[✓]${NC}"
+                verify_note=" ${GREEN}(${v_raw} OK)${NC}"
+            else
+                S4="${YELLOW}[!]${NC}"
+                verify_note=" ${YELLOW}(${v_raw})${NC}"
+            fi
+        fi
     fi
 
     echo -e "${CYAN}======================================================================${NC}"
     echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v61)       ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
-    echo -e "  Система : Fedora ${fedora_rel} | Ядро: ${running_kver} | Свободно на /: ${free_root}${up_str:+ | Uptime: $up_str}"
-    echo -e "  Состояние: ${gpu_status} | ${sense_status} | Снимок: ${snap_info}"
+    echo -e "  Система  : Fedora ${fedora_rel} | Ядро: ${running_kver} | Питание: ${power_info}"
+    echo -e "  Диск/Сн. : Свободно на /: ${free_root}${up_str:+ | Uptime: $up_str} | Снимок: ${snap_info}"
+    echo -e "  Состояние: ${gpu_status} | ${sense_status}"
     echo -e "${CYAN}----------------------------------------------------------------------${NC}"
     echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Btrfs Assistant, NVIDIA, sysctl, Wi-Fi"
     echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал"
     echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Установка Div Acer Manager Max (DAMX — кулеры и батарея)"
-    echo -e "  ${GREEN}4)${NC}     Этап 4: Диагностика и проверка системы (16 пунктов)"
+    echo -e "  ${GREEN}4)${NC} ${S4} Этап 4: Диагностика и проверка системы (16 пунктов)${verify_note}"
     echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук (обязательно после Этапов 1, 2 и 3)"
     echo -e "  ${RED}0)${NC}     Выход"
     echo -e "${CYAN}----------------------------------------------------------------------${NC}"
-    echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[↻]${NC} нужен ребут/перевход   [ ] не выполнено"
+    echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[!]${NC} замечания   ${YELLOW}[↻]${NC} нужен ребут/перевход   [ ] не выполнено"
     echo -e "${CYAN}======================================================================${NC}"
     read -rp "Выберите пункт [0-5]: " choice </dev/tty
 

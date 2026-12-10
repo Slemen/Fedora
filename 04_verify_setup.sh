@@ -44,10 +44,14 @@ run_as_user() {
     fi
 }
 
-if [[ -r /dev/tty && -w /dev/tty ]]; then
-    sudo -v </dev/tty 2>/dev/null || true
+if [[ $EUID -ne 0 ]]; then
+    echo -e "${CYAN}Для полной проверки системных конфигураций требуются права администратора.${NC}"
+    if [[ -r /dev/tty && -w /dev/tty ]]; then
+        sudo -v </dev/tty
+    else
+        sudo -v
+    fi
 fi
-
 
 echo -e "${CYAN}======================================================================${NC}"
 echo -e "${CYAN}  ДИАГНОСТИКА СИСТЕМЫ FEDORA KDE ДЛЯ ACER NITRO V15-51 (16 ПУНКТОВ)   ${NC}"
@@ -86,17 +90,17 @@ fi
 # 2. Btrfs Assistant, Snapper и автоснимки DNF5
 snapper_user_ok=0
 if [[ -f /etc/snapper/configs/root ]]; then
-if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
-    snapper_user_ok=1
-else
-    allow_users_val="$( { sudo awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || awk -F'"' '/^ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || snapper --config root get-config 2>/dev/null | awk -F"|" '/^ALLOW_USERS/{gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2; exit}'; } || true)"
-    for u in ${allow_users_val//,/ }; do
-        if [[ "$u" == "$TARGET_USER" ]]; then
-            snapper_user_ok=1
-            break
-        fi
-    done
-fi
+    if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
+        snapper_user_ok=1
+    else
+        allow_users_val="$( { sudo snapper -c root get-config 2>/dev/null | awk -F'[|│]' '/ALLOW_USERS/{gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2; exit}' || sudo awk -F'"' '/^[[:space:]]*ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null; } || true)"
+        for u in ${allow_users_val//,/ }; do
+            if [[ "$u" == "$TARGET_USER" ]]; then
+                snapper_user_ok=1
+                break
+            fi
+        done
+    fi
 fi
 
 if command -v btrfs-assistant >/dev/null 2>&1 && \
@@ -112,11 +116,11 @@ fi
 # 3. Графический стек (NVIDIA + intel-media-driver + Vulkan с учётом RTD3)
 nvidia_ok=0
 if lsmod | grep -qE "^nvidia(_drm|_modeset)? "; then
-nvidia_ok=1
-elif command -v nvidia-smi >/dev/null 2>&1; then
-if nvidia-smi -L >/dev/null 2>&1 || { sleep 1; nvidia-smi -L >/dev/null 2>&1; }; then
     nvidia_ok=1
-fi
+elif command -v nvidia-smi >/dev/null 2>&1; then
+    if nvidia-smi -L >/dev/null 2>&1 || { sleep 1; nvidia-smi -L >/dev/null 2>&1; }; then
+        nvidia_ok=1
+    fi
 fi
 
 if [[ "$nvidia_ok" -eq 1 ]] && \
@@ -198,7 +202,6 @@ fi
 # 11. Игровое окружение, враппер nvgame и базовые утилиты (Git, Kate, ADB)
 missing_11=()
 command -v steam >/dev/null 2>&1 || missing_11+=("steam")
-rpm -q steam-devices >/dev/null 2>&1 || missing_11+=("steam-devices")
 command -v gamemoderun >/dev/null 2>&1 || missing_11+=("gamemoderun")
 [[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")
 for bin_name in git kate adb; do
@@ -263,11 +266,11 @@ fi
 # 16. Локаль (ru_RU интерфейс и время, uk_UA форматы) и часовой пояс Europe/Kyiv
 CURRENT_TZ="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
 if [[ "$CURRENT_TZ" == "Europe/Kyiv" ]] && \
-   grep -q "^LANG=ru_RU.UTF-8$" /etc/locale.conf 2>/dev/null && \
-   grep -q "^LC_MONETARY=uk_UA.UTF-8$" /etc/locale.conf 2>/dev/null && \
+   grep -qiE '^LANG="?ru_RU\.utf-?8"?$' /etc/locale.conf 2>/dev/null && \
+   grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' /etc/locale.conf 2>/dev/null && \
    ! grep -q "^LC_TIME=" /etc/locale.conf 2>/dev/null && \
-   grep -q "^LANG=ru_RU.UTF-8$" "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
-   grep -q "^LC_MONETARY=uk_UA.UTF-8$" "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
+   grep -qiE '^LANG="?ru_RU\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
+   grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
    ! grep -q "^LC_TIME=" "$USER_HOME/.config/plasma-localerc" 2>/dev/null; then
     ok "16. Локаль (ru_RU интерфейс и время, uk_UA форматы) и часовой пояс Europe/Kyiv настроены"
 else
@@ -280,5 +283,26 @@ if [[ "$FAIL" -eq 0 ]]; then
     echo -e "  ${GREEN}Все проверки пройдены! Система полностью настроена.${NC}"
 else
     echo -e "  ${RED}Обнаружены замечания. Если вы только что завершили этап, перезагрузите ноутбук (пункт 5 меню).${NC}"
+fi
+echo -e "${CYAN}======================================================================${NC}"
+
+STATUS_FILE="${XDG_RUNTIME_DIR:-/tmp}/fedora_verify_last.status"
+TOTAL_CHECKS=$(( PASS + FAIL ))
+printf '%s/%s\n' "$PASS" "$TOTAL_CHECKS" > "$STATUS_FILE" 2>/dev/null || true
+
+echo -e "${CYAN}  Сводка оборудования:${NC}"
+if command -v nvidia-smi >/dev/null 2>&1; then
+    rtd3_line="$(grep -h "Runtime D3 status:" /proc/driver/nvidia/gpus/*/power 2>/dev/null | head -n 1 | sed 's/^[[:space:]]*//' || true)"
+    gpu_line="$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$gpu_line" ]]; then
+        echo -e "    • Видеокарта : ${gpu_line}${rtd3_line:+ | $rtd3_line}"
+    fi
+fi
+if command -v zramctl >/dev/null 2>&1; then
+    zram_line="$(zramctl --noheadings --output NAME,DISKSIZE,DATA,COMPR 2>/dev/null | head -n 1 | awk '{printf "%s: лимит %s (данные %s -> сжато %s)", $1, $2, $3, $4}' || true)"
+    [[ -n "$zram_line" ]] && echo -e "    • Память ZRAM: ${zram_line}"
+fi
+if lsmod | grep -q "^linuwu_sense"; then
+    echo -e "    • Контроллер : модуль linuwu_sense активен (DAMX готов к работе)"
 fi
 echo -e "${CYAN}======================================================================${NC}"
