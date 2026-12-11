@@ -181,8 +181,9 @@ except Exception:
         run_as_user mkdir -p "$DOWNLOAD_DIR"
         CANDIDATE_FILE="${DOWNLOAD_DIR}/${ASSET_NAME}"
         echo -e "${CYAN}Загрузка релиза DAMX ${RELEASE_TAG:-latest} (${ASSET_NAME})...${NC}"
+        # FIX #3: полная проверка архива через tar -tJf
         if run_as_user curl -fL --progress-bar --connect-timeout 10 --speed-limit 10240 --speed-time 15 --max-time 180 --retry 2 \
-            "$DOWNLOAD_URL" -o "$CANDIDATE_FILE" && xz -t "$CANDIDATE_FILE" >/dev/null 2>&1; then
+            "$DOWNLOAD_URL" -o "$CANDIDATE_FILE" && tar -tJf "$CANDIDATE_FILE" >/dev/null 2>&1; then
             LOCAL_ARCHIVE="$CANDIDATE_FILE"
             echo -e "${GREEN}Архив успешно загружен: ${LOCAL_ARCHIVE}${NC}"
         else
@@ -214,7 +215,8 @@ echo -e "${GREEN}Используется архив: ${LOCAL_ARCHIVE}${NC}"
 DAMX_STAGE_ARCHIVE="${WORK_DAMX}.tar.xz"
 cp "$LOCAL_ARCHIVE" "$DAMX_STAGE_ARCHIVE"
 
-if ! xz -t "$DAMX_STAGE_ARCHIVE" >/dev/null 2>&1; then
+# FIX #3: полная проверка архива через tar -tJf
+if ! tar -tJf "$DAMX_STAGE_ARCHIVE" >/dev/null 2>&1; then
     echo -e "${RED}Файл ${LOCAL_ARCHIVE} повреждён или не является корректным архивом .tar.xz.${NC}" >&2
     exit 1
 fi
@@ -242,9 +244,9 @@ fi
 DAMX_ROOT="$(find "$WORK_DAMX" -mindepth 1 -maxdepth 2 -type d \( -iname "*damx*" -o -iname "*acer*manager*" \) | head -n 1 || true)"
 SEARCH_ROOT="${DAMX_ROOT:-$WORK_DAMX}"
 
-INSTALL_SCRIPT=$(find "$SEARCH_ROOT" -maxdepth 2 -name "setup.sh" | head -n 1 || true)
+INSTALL_SCRIPT=$(find "$SEARCH_ROOT" -maxdepth 3 -name "setup.sh" | head -n 1 || true)
 if [[ -z "$INSTALL_SCRIPT" ]]; then
-    INSTALL_SCRIPT=$(find "$SEARCH_ROOT" -maxdepth 2 -name "install.sh" | head -n 1 || true)
+    INSTALL_SCRIPT=$(find "$SEARCH_ROOT" -maxdepth 3 -name "install.sh" | head -n 1 || true)
 fi
 
 if [[ -z "$INSTALL_SCRIPT" ]]; then
@@ -254,7 +256,8 @@ fi
 
 chmod +x "$INSTALL_SCRIPT"
 cd "$(dirname "$INSTALL_SCRIPT")"
-if ! sudo ./"$(basename "$INSTALL_SCRIPT")" </dev/tty; then
+# FIX #2: передаём HOME пользователя внутреннему установщику
+if ! sudo env HOME="$USER_HOME" ./"$(basename "$INSTALL_SCRIPT")" </dev/tty; then
     echo -e "${RED}Ошибка: внутренний установщик DAMX завершился с ошибкой.${NC}" >&2
     exit 1
 fi
@@ -334,7 +337,8 @@ run_as_user mkdir -p "$ARCHIVE_STORE"
 DEST_ARCHIVE="$ARCHIVE_STORE/$(basename "$LOCAL_ARCHIVE")"
 if [[ "$LOCAL_ARCHIVE" != "$DEST_ARCHIVE" ]]; then
     if mv -f "$LOCAL_ARCHIVE" "$DEST_ARCHIVE" 2>/dev/null; then
-        chown "$TARGET_USER:$(id -gn "$TARGET_USER")" "$DEST_ARCHIVE" 2>/dev/null || true
+        # FIX #1: явно указываем группу пользователя
+        chown "$TARGET_USER:$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")" "$DEST_ARCHIVE" 2>/dev/null || true
     else
         run_as_user mv -f "$LOCAL_ARCHIVE" "$DEST_ARCHIVE"
     fi
@@ -366,7 +370,7 @@ prompt_reboot_timer() {
     local reply=""
     local discard=""
 
-    read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
+    read -t 0.1 -n 4096 discard </dev/tty 2>/dev/null || true
 
     echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для отмены перезагрузки): ${NC}"
     if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
