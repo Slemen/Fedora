@@ -92,7 +92,7 @@ has_nvidia_ko_for_kver() {
     if [[ ${#search_roots[@]} -gt 0 ]]; then
         [[ -n "$(find "${search_roots[@]}" -name "nvidia.ko*" 2>/dev/null | head -n 1 || true)" ]]
     else
-        [[ -n "$(find "$mod_dir" -maxdepth 4 -name "nvidia.ko*" 2>/dev/null | head -n 1 || true)" ]]
+        [[ -n "$(find "$mod_dir" -maxdepth 5 -name "nvidia.ko*" 2>/dev/null | head -n 1 || true)" ]]
     fi
 }
 
@@ -218,6 +218,8 @@ configure_locale_and_timezone() {
         fi
     else
         printf "${YELLOW}[!] Локаль uk_UA.UTF-8 недоступна в системе; применяем только ru_RU.UTF-8.${NC}\n"
+        # FIX #14: удаляем устаревшие LC_* перед установкой только LANG
+        sudo sed -i '/^LC_/d' /etc/locale.conf 2>/dev/null || true
         sudo localectl set-locale LANG="ru_RU.UTF-8"
     fi
     if [[ -f /etc/locale.conf ]]; then
@@ -387,7 +389,7 @@ prompt_reboot_timer() {
     local reply=""
     local discard=""
 
-    read -t 0.1 -n 10000 discard </dev/tty 2>/dev/null || true
+    read -t 0.1 -n 4096 discard </dev/tty 2>/dev/null || true
 
     echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для отмены перезагрузки): ${NC}"
     if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
