@@ -20,10 +20,11 @@ fi
 
 REPO_RAW="https://raw.githubusercontent.com/Slemen/Fedora/main"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-WORK_DIR="/tmp/fedora_slemen_post"
+# FIX #15: уникальный WORK_DIR через mktemp -d
+WORK_DIR="$(mktemp -d /tmp/fedora_slemen_post.XXXXXX)"
 
 cleanup() {
-    rm -rf "$WORK_DIR" 2>/dev/null || true
+    [[ -n "${WORK_DIR:-}" && -d "$WORK_DIR" ]] && rm -rf "$WORK_DIR" 2>/dev/null || true
     if [[ "${BASH_SOURCE[0]}" == /tmp/* && -f "${BASH_SOURCE[0]}" ]]; then
         rm -f "${BASH_SOURCE[0]}" 2>/dev/null || true
     fi
@@ -69,6 +70,12 @@ resolve_target_user() {
     fi
     printf '%s' "$candidate"
 }
+
+# FIX #8: проверка, что меню запущено не от root
+if [[ "$(resolve_target_user)" == "root" ]]; then
+    echo -e "${RED}Ошибка: запустите меню от имени обычного пользователя (не root).${NC}" >&2
+    exit 1
+fi
 
 get_power_info() {
     local on_ac=0
@@ -149,7 +156,10 @@ is_shutting_down() {
     sys_state="$(systemctl is-system-running 2>/dev/null || true)"
     [[ "$sys_state" == "stopping" ]] && return 0
     pgrep -x "plasma-shutdown" >/dev/null 2>&1 && return 0
-    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-reboot.target systemd-poweroff.target 2>/dev/null; then
+    # FIX #11: "хотя бы один" вместо "все"
+    if command -v systemctl >/dev/null 2>&1 && \
+       { systemctl is-active --quiet systemd-reboot.target 2>/dev/null || \
+         systemctl is-active --quiet systemd-poweroff.target 2>/dev/null; }; then
         return 0
     fi
     return 1
@@ -305,25 +315,30 @@ while true; do
     echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[!]${NC} замечания   ${YELLOW}[↻]${NC} нужен ребут/перевход   [ ] не выполнено"
     echo -e "${CYAN}======================================================================${NC}"
     read -rp "Выберите пункт [0-5]: " choice </dev/tty
+    # FIX #9: обрезка пробелов
+    choice="${choice//[[:space:]]/}"
 
     case "$choice" in
         1)
-            run_step "01_base_and_nvidia.sh" || true
+            # FIX #12: вывод кода возврата
+            run_step "01_base_and_nvidia.sh" || echo -e "${YELLOW}[!] Этап 1 завершился с кодом $?.${NC}"
             wait_for_menu_return
             ;;
         2)
-            run_step "02_software_and_env.sh" || true
+            run_step "02_software_and_env.sh" || echo -e "${YELLOW}[!] Этап 2 завершился с кодом $?.${NC}"
             wait_for_menu_return
             ;;
         3)
-            run_step "03_install_damx.sh" || true
+            run_step "03_install_damx.sh" || echo -e "${YELLOW}[!] Этап 3 завершился с кодом $?.${NC}"
             wait_for_menu_return
             ;;
         4)
-            run_step "04_verify_setup.sh" || true
+            run_step "04_verify_setup.sh" || echo -e "${YELLOW}[!] Этап 4 завершился с кодом $?.${NC}"
             wait_for_menu_return
             ;;
         5)
+            # FIX #10: sudo -v перед ребутом
+            sudo -v </dev/tty 2>/dev/null || true
             reboot_with_countdown
             ;;
         0)
