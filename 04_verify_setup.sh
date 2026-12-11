@@ -251,8 +251,9 @@ systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null || missing
 if [[ ${#missing_14[@]} -eq 0 ]]; then
     ok "14. Div Acer Manager Max (DAMX), linuwu_sense и автопересборка на новом ядре активны"
 else
-    local_14="$(IFS=', '; echo "${missing_14[*]}")"
-    fail "14. ${local_14}"
+    # FIX #7: local вне функции не работает — используем обычную переменную
+    missing_14_str="$(IFS=', '; echo "${missing_14[*]}")"
+    fail "14. ${missing_14_str}"
 fi
 
 # 15. Состояние служб systemd
