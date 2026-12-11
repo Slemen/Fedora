@@ -118,7 +118,13 @@ backup_root_file() {
 }
 
 FED_REL="$(rpm -E %fedora 2>/dev/null || echo 43)"
-if ! curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${FED_REL}&arch=x86_64" >/dev/null 2>&1 && ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
+net_ok=0
+if curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${FED_REL}&arch=x86_64" >/dev/null 2>&1; then
+    net_ok=1
+elif command -v ping >/dev/null 2>&1 && ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
+    net_ok=1
+fi
+if [[ $net_ok -eq 0 ]]; then
     echo -e "${RED}Ошибка: нет подключения к интернету (не удалось достучаться до fedoraproject.org). Проверьте сеть и повторите.${NC}" >&2
     exit 1
 fi
@@ -151,7 +157,8 @@ STEP="установка мультимедиа-кодеков и драйвер
 STEP_TS=$SECONDS
 echo -e "\n${YELLOW}[1/5] Установка полных кодеков FFmpeg, GStreamer и libva-nvidia-driver...${NC}"
 if rpm -q ffmpeg-free >/dev/null 2>&1; then
-    sudo dnf swap -y ffmpeg-free ffmpeg --allowerasing
+    # [FIX] allow_vendor_change=1 — иначе в Fedora 45 DNF5 откажется менять вендора
+    sudo dnf swap -y --setopt=allow_vendor_change=1 ffmpeg-free ffmpeg --allowerasing
 else
     sudo dnf install -y ffmpeg
 fi
@@ -191,7 +198,7 @@ echo -e "${GREEN}✔ Steam, GameMode и утилиты установлены з
 
 STEP="настройка звука PipeWire и враппера nvgame"
 echo -e "\n${YELLOW}[3/5] Настройка PipeWire, исключения Steam в Baloo и nvgame...${NC}"
-run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache"
+run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache" "$USER_HOME/.cache/dxvk"
 
 if command -v flatpak >/dev/null 2>&1; then
     sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
@@ -259,19 +266,27 @@ if [[ $# -eq 0 ]]; then
     exit 1
 fi
 
+if [[ $EUID -eq 0 ]]; then
+    echo "nvgame: не запускайте от root (Steam/Proton не любят root-окружение)" >&2
+    exit 1
+fi
+
 export __NV_PRIME_RENDER_OFFLOAD=1
 export __GLX_VENDOR_LIBRARY_NAME=nvidia
+# __VK_LAYER_NV_optimus — для старых драйверов NVIDIA (до ~450); на новых игнорируется,
+# оставлено для совместимости и безвредно.
 export __VK_LAYER_NV_optimus=NVIDIA_only
 
-# Расширенный кэш шейдеров NVIDIA и DXVK на NVMe (10 ГБ) без автоочистки
+# Расширенный кэш шейдеров NVIDIA и DXVK на NVMe без автоочистки.
+# ВНИМАНИЕ: кэш шейдеров NVIDIA может занимать до 10 ГБ на диске.
 export __GL_SHADER_DISK_CACHE=1
 export __GL_SHADER_DISK_CACHE_SIZE=10737418240
 export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
 export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/nvidia/GLCache"
 export DXVK_STATE_CACHE=1
-export DXVK_STATE_CACHE_PATH="$HOME/.cache/nvidia"
+export DXVK_STATE_CACHE_PATH="$HOME/.cache/dxvk"
 
-mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" "$DXVK_STATE_CACHE_PATH"
+mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" "$DXVK_STATE_CACHE_PATH" 2>/dev/null || true
 
 if command -v gamemoderun >/dev/null 2>&1; then
     exec gamemoderun "$@"

@@ -119,7 +119,7 @@ graceful_reboot() {
     systemctl reboot 2>/dev/null || sudo reboot
 }
 
-# [FIX] Ctrl+C во время отсчёта отменяет перезагрузку и возвращает в меню, а не убивает install.sh
+# Ctrl+C во время отсчёта отменяет перезагрузку и возвращает в меню, а не убивает install.sh
 reboot_with_countdown() {
     local total=6
     local bar_width=20
@@ -297,7 +297,7 @@ while true; do
 
     S4="   "
     verify_note=""
-    # [FIX] статус-файл теперь в ~/.cache — там, куда пишет 04_verify_setup.sh
+    # статус-файл теперь в ~/.cache — там, куда пишет 04_verify_setup.sh
     STATUS_FILE="${local_home:-$HOME}/.cache/fedora_verify_last.status"
     if [[ -f "$STATUS_FILE" ]]; then
         v_raw="$(head -n 1 "$STATUS_FILE" 2>/dev/null | tr -d '[:space:]' || true)"

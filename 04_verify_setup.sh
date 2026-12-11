@@ -15,7 +15,7 @@ FAIL=0
 FAILED_ITEMS=()
 
 ok()   { echo -e "${GREEN}[ OK ]${NC} $1"; ((++PASS)); }
-# [FIX] номер пункта передаётся явно вторым аргументом
+# номер пункта передаётся явно вторым аргументом
 fail() { echo -e "${RED}[FAIL]${NC} $1"; ((++FAIL)); FAILED_ITEMS+=("$2"); }
 
 resolve_target_user() {
@@ -31,7 +31,7 @@ resolve_target_user() {
 }
 
 TARGET_USER="$(resolve_target_user)"
-# [FIX] защита от запуска от root без обычного пользователя
+# защита от запуска от root без обычного пользователя
 if [[ "$TARGET_USER" == "root" ]] || ! id "$TARGET_USER" >/dev/null 2>&1; then
     echo -e "${RED}Ошибка: запустите диагностику от имени обычного пользователя (не root и не через sudo без SUDO_USER).${NC}" >&2
     exit 1
@@ -112,18 +112,32 @@ if [[ -f /etc/snapper/configs/root ]]; then
     done
 fi
 
+# хук DNF5: должны быть и .actions, и оба скрипта, и пакет libdnf5-plugin-actions
 snapper_hook_ok=0
-if [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]] || \
-   [[ -f /usr/share/dnf5/libdnf5-plugins/actions.d/snapper.actions ]]; then
+snapper_actions_file=""
+if [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]]; then
+    snapper_actions_file="/etc/dnf/libdnf5-plugins/actions.d/snapper.actions"
+elif [[ -f /usr/share/dnf5/libdnf5-plugins/actions.d/snapper.actions ]]; then
+    snapper_actions_file="/usr/share/dnf5/libdnf5-plugins/actions.d/snapper.actions"
+fi
+if [[ -n "$snapper_actions_file" ]] && \
+   [[ -x /usr/local/bin/dnf-snapper-pre ]] && \
+   [[ -x /usr/local/bin/dnf-snapper-post ]] && \
+   rpm -q libdnf5-plugin-actions >/dev/null 2>&1; then
     snapper_hook_ok=1
+fi
+
+snapper_timers_ok=0
+if systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null; then
+    snapper_timers_ok=1
 fi
 
 if command -v btrfs-assistant >/dev/null 2>&1 && \
    [[ -f /etc/snapper/configs/root ]] && \
    [[ "$snapper_user_ok" -eq 1 ]] && \
    [[ "$snapper_hook_ok" -eq 1 ]] && \
-   systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null; then
-    ok "2. Btrfs Assistant, Snapper (root + ALLOW_USERS), таймер очистки и хук DNF5 настроены"
+   [[ "$snapper_timers_ok" -eq 1 ]]; then
+    ok "2. Btrfs Assistant, Snapper (root + ALLOW_USERS), таймер очистки и рабочий хук DNF5 настроены"
 else
     fail "2. Btrfs Assistant, конфиг Snapper, ALLOW_USERS, таймер или хук DNF5 не настроены" "2"
 fi
@@ -177,7 +191,7 @@ else
 fi
 
 # 7. Устройство ntsync и udev
-# [FIX] OK только если настроены И udev-правила, И modules-load; отдельно различаем наличие /dev/ntsync
+# OK только если настроены И udev-правила, И modules-load; отдельно различаем наличие /dev/ntsync
 ntsync_udev_ok=0
 if [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && \
    grep -q "ntsync" /etc/udev/rules.d/99-gaming-optimizations.rules; then
@@ -235,7 +249,14 @@ fi
 missing_11=()
 command -v steam >/dev/null 2>&1 || missing_11+=("steam")
 command -v gamemoderun >/dev/null 2>&1 || missing_11+=("gamemoderun")
-[[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")
+if [[ ! -x /usr/local/bin/nvgame ]]; then
+    missing_11+=("/usr/local/bin/nvgame")
+else
+    grep -q 'DXVK_STATE_CACHE_PATH="$HOME/.cache/dxvk"' /usr/local/bin/nvgame 2>/dev/null \
+        || missing_11+=("nvgame: устаревший DXVK_STATE_CACHE_PATH (перезапустите Этап 2)")
+    grep -q 'EUID -eq 0' /usr/local/bin/nvgame 2>/dev/null \
+        || missing_11+=("nvgame: нет защиты от запуска от root (перезапустите Этап 2)")
+fi
 for bin_name in git kate adb; do
     command -v "$bin_name" >/dev/null 2>&1 || missing_11+=("$bin_name")
 done
@@ -320,7 +341,7 @@ else
 fi
 echo -e "${CYAN}======================================================================${NC}"
 
-# [FIX] статус-файл в ~/.cache — его читает меню install.sh
+# статус-файл в ~/.cache — его читает меню install.sh
 STATUS_FILE="${USER_HOME}/.cache/fedora_verify_last.status"
 mkdir -p "${USER_HOME}/.cache" 2>/dev/null || true
 TOTAL_CHECKS=$(( PASS + FAIL ))

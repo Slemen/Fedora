@@ -283,7 +283,6 @@ fi
 
 DAMX_ROOT="$(find "$WORK_DAMX" -mindepth 1 -maxdepth 2 -type d \( -iname "*damx*" -o -iname "*acer*manager*" \) | head -n 1 || true)"
 SEARCH_ROOT="${DAMX_ROOT:-$WORK_DAMX}"
-# [FIX] логируем выбранный корень установщика
 echo -e "${CYAN}[i] Корень установщика DAMX: ${SEARCH_ROOT}${NC}"
 
 INSTALL_SCRIPT=$(find "$SEARCH_ROOT" -maxdepth 3 -name "setup.sh" | head -n 1 || true)

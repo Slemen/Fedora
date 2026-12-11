@@ -94,7 +94,6 @@ has_nvidia_ko_for_kver() {
     [[ -d "$mod_dir" ]] || return 1
 
     local search_roots=()
-    # [FIX] добавлен weak-updates: akmods может класть модуль туда
     for sub in "extra" "updates" "weak-updates" "kernel/drivers/video"; do
         [[ -d "${mod_dir}/${sub}" ]] && search_roots+=("${mod_dir}/${sub}")
     done
@@ -106,7 +105,6 @@ has_nvidia_ko_for_kver() {
     fi
 }
 
-# [FIX] распознаём ошибку akmods не только по *fail*-логам, но и по общему akmods.log
 find_akmod_fail_log() {
     local kver="$1"
     [[ -d /var/cache/akmods ]] || return 0
@@ -322,6 +320,28 @@ cfg_path.write_text(text, encoding="utf-8")
 PY
 }
 
+# [FIX] настройка автоснимков DNF5 через отдельные скрипты (однострочный snapper.actions в DNF5 не работает)
+configure_snapper_dnf_hook() {
+    sudo tee /usr/local/bin/dnf-snapper-pre >/dev/null <<'EOF'
+#!/bin/bash
+snapper -c root create -t pre -p -c number -d "dnf transaction" > /run/snapper-dnf-pre
+EOF
+    sudo tee /usr/local/bin/dnf-snapper-post >/dev/null <<'EOF'
+#!/bin/bash
+[ -s /run/snapper-dnf-pre ] || exit 0
+snapper -c root create -t post --pre-number "$(cat /run/snapper-dnf-pre)" -c number -d "dnf transaction"
+rm -f /run/snapper-dnf-pre
+EOF
+    sudo chmod 755 /usr/local/bin/dnf-snapper-pre /usr/local/bin/dnf-snapper-post
+    command -v restorecon >/dev/null 2>&1 && sudo restorecon -F /usr/local/bin/dnf-snapper-pre /usr/local/bin/dnf-snapper-post || true
+
+    sudo mkdir -p /etc/dnf/libdnf5-plugins/actions.d
+    sudo tee /etc/dnf/libdnf5-plugins/actions.d/snapper.actions >/dev/null <<'EOF'
+pre_transaction::::/usr/local/bin/dnf-snapper-pre
+post_transaction::::/usr/local/bin/dnf-snapper-post
+EOF
+}
+
 wait_for_dnf_lock() {
     local max_wait=120
     local dnf_wait=0
@@ -513,6 +533,10 @@ echo -e "\n${YELLOW}[3/8] Настройка локали/часового по�
 configure_locale_and_timezone
 run_inhibited sudo dnf upgrade -y --refresh
 sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions git
+# [FIX] проверяем, что пакет libdnf5-plugin-actions реально установился — иначе .actions будет проигнорирован
+if ! rpm -q libdnf5-plugin-actions >/dev/null 2>&1; then
+    echo -e "${YELLOW}[!] libdnf5-plugin-actions не установлен — автоснимки DNF5 не будут работать. Проверьте репозитории.${NC}"
+fi
 
 DOCS_BASE="$USER_HOME/Документы"
 [[ -d "$DOCS_BASE" ]] || DOCS_BASE="$USER_HOME/Documents"
@@ -528,13 +552,16 @@ fi
 sudo snapper -c root set-config SYNC_ACL=yes TIMELINE_CREATE="no" NUMBER_LIMIT="10" NUMBER_LIMIT_IMPORTANT="5"
 configure_snapper_allow_users "$TARGET_USER"
 sudo systemctl enable --now snapper-cleanup.timer
+sudo systemctl enable --now snapper-timeline.timer 2>/dev/null || true
 
-sudo mkdir -p /etc/dnf/libdnf5-plugins/actions.d
-sudo tee /etc/dnf/libdnf5-plugins/actions.d/snapper.actions > /dev/null << 'EOF'
-pre_transaction::::/usr/bin/sh -c echo "tmp.cmd=$(ps -o command --no-headers -p '${pid}')"
-pre_transaction::::/usr/bin/sh -c echo "tmp.snapper_pre_number=$(snapper -c root create -t pre -c number -p -d "${tmp.cmd}")"
-post_transaction::::/usr/bin/sh -c if [ -n "${tmp.snapper_pre_number}" ]; then snapper -c root create -t post --pre-number "${tmp.snapper_pre_number}" -c number -d "${tmp.cmd}"; fi
-EOF
+# [FIX] правильный хук DNF5 через отдельные скрипты
+configure_snapper_dnf_hook
+
+if [[ -x /usr/local/bin/dnf-snapper-pre && -x /usr/local/bin/dnf-snapper-post && -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]]; then
+    echo -e "${CYAN}[i] Автоснимки DNF5 настроены через /usr/local/bin/dnf-snapper-{pre,post}.${NC}"
+else
+    echo -e "${YELLOW}[!] Не удалось создать хук автоснимков DNF5 — проверьте /usr/local/bin/dnf-snapper-* и /etc/dnf/libdnf5-plugins/actions.d/snapper.actions.${NC}"
+fi
 echo -e "${GREEN}✔ Обновление системы, локаль и Snapper настроены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
 STEP="установка графического стека NVIDIA, Vulkan и Intel Media Driver"
@@ -644,4 +671,5 @@ else
     SNAP_INFO="снимков пока нет (создайте в Btrfs Assistant)"
 fi
 echo -e "    • Репо и Snapper   : ${REPO_INF} | ${SNAP_INFO}"
+echo -e "    • Автоснимки DNF5  : /usr/local/bin/dnf-snapper-{pre,post} + snapper.actions"
 prompt_reboot_timer
