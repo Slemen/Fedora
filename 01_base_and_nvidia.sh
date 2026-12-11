@@ -67,6 +67,15 @@ run_as_user() {
     fi
 }
 
+has_rpmfusion_repo() {
+    local repo_file
+    for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
+        [[ -f "$repo_file" ]] && return 0
+    done
+
+    dnf repolist --all 2>/dev/null | grep -qiE 'rpmfusion-(free|nonfree)'
+}
+
 repeat_char() {
     local ch="$1"
     local count="$2"
@@ -85,7 +94,8 @@ has_nvidia_ko_for_kver() {
     [[ -d "$mod_dir" ]] || return 1
 
     local search_roots=()
-    for sub in "extra" "updates" "kernel/drivers/video"; do
+    # [FIX] добавлен weak-updates: akmods может класть модуль туда
+    for sub in "extra" "updates" "weak-updates" "kernel/drivers/video"; do
         [[ -d "${mod_dir}/${sub}" ]] && search_roots+=("${mod_dir}/${sub}")
     done
 
@@ -96,12 +106,25 @@ has_nvidia_ko_for_kver() {
     fi
 }
 
+# [FIX] распознаём ошибку akmods не только по *fail*-логам, но и по общему akmods.log
 find_akmod_fail_log() {
     local kver="$1"
     [[ -d /var/cache/akmods ]] || return 0
-    find /var/cache/akmods -maxdepth 3 -type f -mmin -10 \
+    local fail_log=""
+    fail_log="$(find /var/cache/akmods -maxdepth 3 -type f -mmin -10 \
         \( -name "*nvidia*${kver}*fail*" -o -name "*${kver}*nvidia*fail*" \) \
-        2>/dev/null | sort -r | head -n 1 || true
+        2>/dev/null | sort -r | head -n 1 || true)"
+    if [[ -n "$fail_log" ]]; then
+        printf '%s' "$fail_log"
+        return 0
+    fi
+    local general_log=""
+    general_log="$(find /var/cache/akmods -maxdepth 2 -type f -name "akmods.log" -mmin -10 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$general_log" ]] && grep -qiE "(error|failed|failure).*${kver//./\\.}" "$general_log" 2>/dev/null; then
+        printf '%s' "$general_log"
+        return 0
+    fi
+    return 0
 }
 
 wait_nvidia_akmod() {
@@ -141,21 +164,21 @@ wait_nvidia_akmod() {
         fi
 
         if [[ -n "$fail_logs" && $busy -eq 0 ]]; then
-            printf "\r${RED}[!] Обнаружен лог ошибки сборки akmods (%s). Хвост лога:${NC}%20s\n" "$fail_logs" ""
+            printf "\r${RED}[!] Обнаружен лог ошибки сборки akmods (%s). Хвост лога:\033[K${NC}\n" "$fail_logs"
             tail -n 15 "$fail_logs" 2>/dev/null || true
             return 1
         fi
 
         if [[ $built -eq 0 && $busy -eq 0 && $elapsed -ge 20 ]]; then
-            printf "\r${RED}[!] Сборка akmods завершилась, но модуль NVIDIA для ядра %s не найден. Проверьте /var/cache/akmods/.${NC}%20s\n" "$target_kver" ""
+            printf "\r${RED}[!] Сборка akmods завершилась, но модуль NVIDIA для ядра %s не найден. Проверьте /var/cache/akmods/.\033[K${NC}\n" "$target_kver"
             return 1
         fi
 
         if [[ $built -eq 1 && $busy -eq 0 && $elapsed -ge 6 ]]; then
             if [[ "$target_kver" != "$running_kver" ]]; then
-                printf "\r${GREEN}[✓] Модуль NVIDIA для нового ядра %s собран (%s сек; перезагрузите ноутбук).${NC}%20s\n" "$target_kver" "$elapsed" ""
+                printf "\r${GREEN}[✓] Модуль NVIDIA для нового ядра %s собран (%s сек; перезагрузите ноутбук).\033[K${NC}\n" "$target_kver" "$elapsed"
             else
-                printf "\r${GREEN}[✓] Модуль NVIDIA для ядра %s собран (%s сек).${NC}%20s\n" "$target_kver" "$elapsed" ""
+                printf "\r${GREEN}[✓] Модуль NVIDIA для ядра %s собран (%s сек).\033[K${NC}\n" "$target_kver" "$elapsed"
             fi
             return 0
         fi
@@ -175,18 +198,19 @@ wait_nvidia_akmod() {
         [[ $busy -eq 1 ]] && status_txt="сборка akmods (${target_kver})"
         [[ $built -eq 1 ]] && status_txt="модуль ${target_kver} собран, ожидание"
 
-        printf "\r${CYAN}[%s] %3d/%3dс — %s${NC}" "$bar" "$elapsed" "$max_wait" "$status_txt"
+        printf "\r${CYAN}[%s] %3d/%3dс — %s\033[K${NC}" "$bar" "$elapsed" "$max_wait" "$status_txt"
         sleep 2
         elapsed=$(( elapsed + 2 ))
     done
 
-    printf "\r${YELLOW}[!] Прошло %d сек. Если сборка akmods для ядра %s ещё идёт, дождитесь завершения перед перезагрузкой.%20s\n" "$max_wait" "$target_kver" ""
+    printf "\r${YELLOW}[!] Прошло %d сек. Если сборка akmods для ядра %s ещё идёт, дождитесь завершения перед перезагрузкой.\033[K${NC}\n" "$max_wait" "$target_kver"
 }
 
 configure_locale_and_timezone() {
     local target_user="$TARGET_USER"
     local target_group
     local target_home
+    local skip_locale=0
 
     if id "$target_user" >/dev/null 2>&1; then
         target_group="$(id -gn "$target_user")"
@@ -197,13 +221,20 @@ configure_locale_and_timezone() {
     fi
     target_home="${target_home:-$HOME}"
 
-    sudo dnf install -y glibc-langpack-uk
+    sudo dnf install -y glibc-langpack-uk glibc-langpack-ru
 
     if [[ -f /etc/locale.conf ]]; then
         sudo sed -i '/^LC_TIME=/d' /etc/locale.conf
     fi
 
-    if localectl list-locales 2>/dev/null | grep -qiE '^uk_UA\.utf-?8$'; then
+    if ! localectl list-locales 2>/dev/null | grep -qiE '^ru_RU\.utf-?8$'; then
+        printf "${YELLOW}[!] Локаль ru_RU.UTF-8 недоступна даже после установки glibc-langpack-ru — настройка локали пропущена, часовой пояс будет применён.${NC}\n"
+        skip_locale=1
+    fi
+
+    if [[ $skip_locale -eq 1 ]]; then
+        :
+    elif localectl list-locales 2>/dev/null | grep -qiE '^uk_UA\.utf-?8$'; then
         sudo localectl set-locale \
             LANG="ru_RU.UTF-8" \
             LC_NUMERIC="uk_UA.UTF-8" \
@@ -218,7 +249,6 @@ configure_locale_and_timezone() {
         fi
     else
         printf "${YELLOW}[!] Локаль uk_UA.UTF-8 недоступна в системе; применяем только ru_RU.UTF-8.${NC}\n"
-        # FIX #14: удаляем устаревшие LC_* перед установкой только LANG
         sudo sed -i '/^LC_/d' /etc/locale.conf 2>/dev/null || true
         sudo localectl set-locale LANG="ru_RU.UTF-8"
     fi
@@ -229,6 +259,9 @@ configure_locale_and_timezone() {
     sudo timedatectl set-timezone "Europe/Kyiv"
 
     run_as_user mkdir -p "$target_home/.config"
+    if [[ -f "$target_home/.config/plasma-localerc" && ! -e "$target_home/.config/plasma-localerc.pre-nitro.bak" ]]; then
+        run_as_user cp -p "$target_home/.config/plasma-localerc" "$target_home/.config/plasma-localerc.pre-nitro.bak" || true
+    fi
     run_as_user tee "$target_home/.config/plasma-localerc" >/dev/null <<'EOF'
 [Formats]
 LANG=ru_RU.UTF-8
@@ -325,7 +358,14 @@ if [[ -z "$USER_HOME" || ! -d "$USER_HOME" ]]; then
 fi
 
 FED_REL="$(rpm -E %fedora 2>/dev/null || echo 43)"
-if ! curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${FED_REL}&arch=x86_64" >/dev/null 2>&1 && ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
+# [FIX] ping может отсутствовать — проверяем его наличие, чтобы не давать ложную ошибку
+net_ok=0
+if curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${FED_REL}&arch=x86_64" >/dev/null 2>&1; then
+    net_ok=1
+elif command -v ping >/dev/null 2>&1 && ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
+    net_ok=1
+fi
+if [[ $net_ok -eq 0 ]]; then
     echo -e "${RED}Ошибка: нет подключения к интернету (не удалось достучаться до fedoraproject.org). Проверьте сеть и повторите.${NC}" >&2
     exit 1
 fi
@@ -384,6 +424,14 @@ graceful_reboot() {
     systemctl reboot 2>/dev/null || sudo -n reboot 2>/dev/null || sudo reboot
 }
 
+is_no_answer() {
+    local a="${1//[[:space:]]/}"
+    case "$a" in
+        [Nn]|[Nn][Oo]|н|Н|нет|Нет|НЕТ) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 prompt_reboot_timer() {
     local timeout=15
     local reply=""
@@ -393,7 +441,7 @@ prompt_reboot_timer() {
 
     echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для отмены перезагрузки): ${NC}"
     if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
-        if [[ "$reply" =~ ^[NnНн]$ ]]; then
+        if is_no_answer "$reply"; then
             echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
             return 0
         fi
@@ -511,15 +559,21 @@ EOF
 sudo modprobe tcp_bbr
 sudo modprobe sch_cake
 sudo modprobe ntsync 2>/dev/null || true
+echo -e "${CYAN}[i] NTSYNC: модуль включён вручную. В Fedora 45+ он также может включаться автоматически при установке Steam/Wine — дублирование безвредно.${NC}"
 
 sudo tee /etc/sysctl.d/99-nitro-tweaks.conf > /dev/null << 'EOF'
-# Оптимизация работы со сжатой памятью ZRAM и кэшем ФС
+# Оптимизация работы со сжатой памятью ZRAM и кэшем ФС.
+# ВНИМАНИЕ: swappiness=180 рассчитан на активный ZRAM (Fedora включает его по умолчанию).
+# Без ZRAM или при большом объёме ОЗУ такое значение может увеличить нагрузку на диск.
 vm.swappiness = 180
 vm.max_map_count = 2147483642
 vm.vfs_cache_pressure = 50
 vm.compaction_proactiveness = 0
 
-# Снижение накладных расходов CPU и устранение фризов от split-lock в играх
+# Снижение накладных расходов CPU и устранение фризов от split-lock в играх.
+# ВНИМАНИЕ: split_lock_mitigate=0 отключает защиту ядра от split-lock (мера
+# стабильности/безопасности на некоторых CPU). На i5-13420H автор проверял — стабильно,
+# но при странностях в играх/античитах верните значение в 1.
 kernel.nmi_watchdog = 0
 kernel.split_lock_mitigate = 0
 
@@ -584,5 +638,10 @@ SNAP_NUM="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $
 echo -e "    • Время выполнения : ${ELAPSED_M}м ${ELAPSED_S}с"
 echo -e "    • Драйвер NVIDIA   : akmod-nvidia ${NV_VER}"
 echo -e "    • Сеть и время     : ${NET_ALGO} | TZ: ${TZ_NOW}"
-echo -e "    • Репо и Snapper   : ${REPO_INF} | последний снимок: ${SNAP_NUM:+#$SNAP_NUM}${SNAP_NUM:-готов к работе}"
+if [[ -n "$SNAP_NUM" ]]; then
+    SNAP_INFO="последний снимок: #$SNAP_NUM"
+else
+    SNAP_INFO="снимков пока нет (создайте в Btrfs Assistant)"
+fi
+echo -e "    • Репо и Snapper   : ${REPO_INF} | ${SNAP_INFO}"
 prompt_reboot_timer

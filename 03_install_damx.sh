@@ -18,7 +18,8 @@ FINISHED=0
 START_TS=$SECONDS
 SUDO_PID=""
 PARENT_PID=$$
-WORK_DAMX="/tmp/damx_install"
+WORK_BASE="$(mktemp -d /tmp/damx_install.XXXXXX)"
+WORK_DAMX="${WORK_BASE}/damx"
 ORIG_DIR="$(pwd)"
 
 format_duration() {
@@ -38,7 +39,7 @@ on_exit() {
     if [[ -n "$SUDO_PID" ]]; then
         kill "$SUDO_PID" 2>/dev/null || true
     fi
-    rm -rf "$WORK_DAMX" "${WORK_DAMX}.tar.xz"
+    rm -rf "$WORK_BASE"
     if [[ $FINISHED -eq 0 && $rc -ne 0 ]]; then
         echo -e "\n${RED}[ОШИБКА] Скрипт остановлен на шаге: ${STEP}. Исправьте причину выше и запустите снова.${NC}" >&2
     fi
@@ -123,7 +124,9 @@ echo -e "\n${YELLOW}[1/3] Установка зависимостей для с�
 if dnf repoquery "kernel-devel-${RUNNING_KERNEL}" >/dev/null 2>&1; then
     sudo dnf install -y "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
 else
-    echo -e "${YELLOW}[!] Пакет kernel-devel-${RUNNING_KERNEL} не найден в репозиториях, пробуем установить актуальный kernel-devel...${NC}"
+    echo -e "${YELLOW}[!] Пакет kernel-devel-${RUNNING_KERNEL} не найден в репозиториях.${NC}"
+    echo -e "${YELLOW}    Устанавливаем актуальный kernel-devel — модуль linuwu_sense может собраться не для текущего ядра.${NC}"
+    echo -e "${YELLOW}    Рекомендуется перезагрузиться в актуальное ядро и повторить Этап 3.${NC}"
     sudo dnf install -y kernel-devel kernel-headers gcc make tar xz
 fi
 
@@ -181,7 +184,6 @@ except Exception:
         run_as_user mkdir -p "$DOWNLOAD_DIR"
         CANDIDATE_FILE="${DOWNLOAD_DIR}/${ASSET_NAME}"
         echo -e "${CYAN}Загрузка релиза DAMX ${RELEASE_TAG:-latest} (${ASSET_NAME})...${NC}"
-        # FIX #3: полная проверка архива через tar -tJf
         if run_as_user curl -fL --progress-bar --connect-timeout 10 --speed-limit 10240 --speed-time 15 --max-time 180 --retry 2 \
             "$DOWNLOAD_URL" -o "$CANDIDATE_FILE" && tar -tJf "$CANDIDATE_FILE" >/dev/null 2>&1; then
             LOCAL_ARCHIVE="$CANDIDATE_FILE"
@@ -212,10 +214,9 @@ if [[ -z "$LOCAL_ARCHIVE" || ! -f "$LOCAL_ARCHIVE" ]]; then
 fi
 
 echo -e "${GREEN}Используется архив: ${LOCAL_ARCHIVE}${NC}"
-DAMX_STAGE_ARCHIVE="${WORK_DAMX}.tar.xz"
+DAMX_STAGE_ARCHIVE="${WORK_BASE}/damx.tar.xz"
 cp "$LOCAL_ARCHIVE" "$DAMX_STAGE_ARCHIVE"
 
-# FIX #3: полная проверка архива через tar -tJf
 if ! tar -tJf "$DAMX_STAGE_ARCHIVE" >/dev/null 2>&1; then
     echo -e "${RED}Файл ${LOCAL_ARCHIVE} повреждён или не является корректным архивом .tar.xz.${NC}" >&2
     exit 1
@@ -237,12 +238,53 @@ if command -v dkms >/dev/null 2>&1; then
     }' | sort -u)
 fi
 
-if grep -rq "strscpy(" "/lib/modules/${RUNNING_KERNEL}/build/include/linux/string.h" 2>/dev/null; then
-    find "$WORK_DAMX" -path "*/linuwu*" \( -name "*.c" -o -name "*.h" \) -exec sed -i -E 's/\bstrncpy\(/strscpy(/g' {} +
+find_linuwu_dir() {
+    local src_file d
+    src_file="$(find "$WORK_DAMX" -name "linuwu*sense.c" | head -n 1 || true)"
+    [[ -n "$src_file" ]] || return 1
+    d="$(dirname "$src_file")"
+    while [[ "$d" != "/" ]]; do
+        if [[ -f "$d/Makefile" ]]; then
+            printf '%s' "$d"
+            return 0
+        fi
+        if [[ "$d" == "$WORK_DAMX" ]]; then
+            break
+        fi
+        d="$(dirname "$d")"
+    done
+    return 1
+}
+
+# strncpy -> strscpy патчим ТОЛЬКО если модуль не собирается как есть.
+# ВНИМАНИЕ: семантика меняется — strscpy не добивает буфер нулями и возвращает -E2BIG
+# при усечении. Патч проверен автором на linuwu_sense для Acer Nitro V15-51; для других
+# модулей/ядер он может привести к неверному поведению или утечке данных ядра.
+# Если модуль собирается без патча — патч не применяется.
+LINUWU_PROBE_SRC="$(find_linuwu_dir || true)"
+if [[ -n "$LINUWU_PROBE_SRC" ]]; then
+    PROBE_DIR="${WORK_BASE}/probe"
+    PROBE_LOG="${WORK_BASE}/linuwu-probe.log"
+    rm -rf "$PROBE_DIR"
+    cp -r "$LINUWU_PROBE_SRC" "$PROBE_DIR"
+    if ( cd "$PROBE_DIR" && make KVER="$RUNNING_KERNEL" KERNELRELEASE="$RUNNING_KERNEL" clean all ) >"$PROBE_LOG" 2>&1; then
+        echo -e "${GREEN}Пробная сборка linuwu_sense прошла без правок исходников.${NC}"
+    elif grep -rqE '\bstrncpy\(' "$LINUWU_PROBE_SRC" --include='*.c' --include='*.h' 2>/dev/null && \
+         grep -q "strscpy(" "/lib/modules/${RUNNING_KERNEL}/build/include/linux/string.h" 2>/dev/null; then
+        echo -e "${YELLOW}[!] Пробная сборка не удалась — применяем патч strncpy -> strscpy. Изменяемые места:${NC}"
+        grep -rnE '\bstrncpy\(' "$LINUWU_PROBE_SRC" --include='*.c' --include='*.h' 2>/dev/null || true
+        find "$WORK_DAMX" -path "*/linuwu*" \( -name "*.c" -o -name "*.h" \) -exec sed -i -E 's/\bstrncpy\(/strscpy(/g' {} +
+    else
+        echo -e "${YELLOW}[!] Пробная сборка linuwu_sense не удалась, и причина не в strncpy. Хвост лога:${NC}"
+        tail -n 15 "$PROBE_LOG" 2>/dev/null || true
+    fi
+    rm -rf "$PROBE_DIR"
 fi
 
 DAMX_ROOT="$(find "$WORK_DAMX" -mindepth 1 -maxdepth 2 -type d \( -iname "*damx*" -o -iname "*acer*manager*" \) | head -n 1 || true)"
 SEARCH_ROOT="${DAMX_ROOT:-$WORK_DAMX}"
+# [FIX] логируем выбранный корень установщика
+echo -e "${CYAN}[i] Корень установщика DAMX: ${SEARCH_ROOT}${NC}"
 
 INSTALL_SCRIPT=$(find "$SEARCH_ROOT" -maxdepth 3 -name "setup.sh" | head -n 1 || true)
 if [[ -z "$INSTALL_SCRIPT" ]]; then
@@ -256,7 +298,6 @@ fi
 
 chmod +x "$INSTALL_SCRIPT"
 cd "$(dirname "$INSTALL_SCRIPT")"
-# FIX #2: передаём HOME пользователя внутреннему установщику
 if ! sudo env HOME="$USER_HOME" ./"$(basename "$INSTALL_SCRIPT")" </dev/tty; then
     echo -e "${RED}Ошибка: внутренний установщик DAMX завершился с ошибкой.${NC}" >&2
     exit 1
@@ -266,19 +307,7 @@ if command -v restorecon >/dev/null 2>&1; then
     sudo restorecon -RF /usr/bin/DAMX /usr/local/bin/DAMX /usr/lib/systemd/system/damx* /etc/systemd/system/damx* 2>/dev/null || true
 fi
 
-LINUWU_SRC_FILE=$(find "$WORK_DAMX" -name "linuwu*sense.c" | head -n 1 || true)
-LINUWU_DIR=""
-if [[ -n "$LINUWU_SRC_FILE" ]]; then
-    d="$(dirname "$LINUWU_SRC_FILE")"
-    while [[ "$d" != "/" ]]; do
-        if [[ -f "$d/Makefile" ]]; then
-            LINUWU_DIR="$d"
-            break
-        fi
-        [[ "$d" == "$WORK_DAMX" ]] && break
-        d="$(dirname "$d")"
-    done
-fi
+LINUWU_DIR="$(find_linuwu_dir || true)"
 if [[ -n "$LINUWU_DIR" && -f "$LINUWU_DIR/Makefile" ]]; then
     sudo rm -rf /usr/src/linuwu-sense
     sudo cp -r "$LINUWU_DIR" /usr/src/linuwu-sense
@@ -337,12 +366,12 @@ run_as_user mkdir -p "$ARCHIVE_STORE"
 DEST_ARCHIVE="$ARCHIVE_STORE/$(basename "$LOCAL_ARCHIVE")"
 if [[ "$LOCAL_ARCHIVE" != "$DEST_ARCHIVE" ]]; then
     if mv -f "$LOCAL_ARCHIVE" "$DEST_ARCHIVE" 2>/dev/null; then
-        # FIX #1: явно указываем группу пользователя
         chown "$TARGET_USER:$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")" "$DEST_ARCHIVE" 2>/dev/null || true
     else
         run_as_user mv -f "$LOCAL_ARCHIVE" "$DEST_ARCHIVE"
     fi
-    echo -e "${CYAN}Архив перемещён в ${ARCHIVE_STORE} для последующей пересборки при обновлении ядра.${NC}"
+    echo -e "${CYAN}Архив сохранён в ${ARCHIVE_STORE}.${NC}"
+    echo -e "${CYAN}Он понадобится для пересборки linuwu_sense при обновлении ядра (сервис linuwu-sense-rebuild.service).${NC}"
 fi
 echo -e "${GREEN}✔ Установка и настройка DAMX выполнены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
@@ -365,6 +394,14 @@ graceful_reboot() {
     systemctl reboot 2>/dev/null || sudo -n reboot 2>/dev/null || sudo reboot
 }
 
+is_no_answer() {
+    local a="${1//[[:space:]]/}"
+    case "$a" in
+        [Nn]|[Nn][Oo]|н|Н|нет|Нет|НЕТ) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 prompt_reboot_timer() {
     local timeout=15
     local reply=""
@@ -374,7 +411,7 @@ prompt_reboot_timer() {
 
     echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для отмены перезагрузки): ${NC}"
     if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
-        if [[ "$reply" =~ ^[NnНн]$ ]]; then
+        if is_no_answer "$reply"; then
             echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
             return 0
         fi

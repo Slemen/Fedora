@@ -12,9 +12,11 @@ NC='\033[0m'
 
 PASS=0
 FAIL=0
+FAILED_ITEMS=()
 
 ok()   { echo -e "${GREEN}[ OK ]${NC} $1"; ((++PASS)); }
-fail() { echo -e "${RED}[FAIL]${NC} $1"; ((++FAIL)); }
+# [FIX] номер пункта передаётся явно вторым аргументом
+fail() { echo -e "${RED}[FAIL]${NC} $1"; ((++FAIL)); FAILED_ITEMS+=("$2"); }
 
 resolve_target_user() {
     local candidate="${SUDO_USER:-$USER}"
@@ -29,8 +31,17 @@ resolve_target_user() {
 }
 
 TARGET_USER="$(resolve_target_user)"
+# [FIX] защита от запуска от root без обычного пользователя
+if [[ "$TARGET_USER" == "root" ]] || ! id "$TARGET_USER" >/dev/null 2>&1; then
+    echo -e "${RED}Ошибка: запустите диагностику от имени обычного пользователя (не root и не через sudo без SUDO_USER).${NC}" >&2
+    exit 1
+fi
+
 USER_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6)"
-USER_HOME="${USER_HOME:-$HOME}"
+if [[ -z "$USER_HOME" || ! -d "$USER_HOME" ]]; then
+    echo -e "${RED}Ошибка: не удалось определить домашний каталог пользователя ${TARGET_USER}.${NC}" >&2
+    exit 1
+fi
 
 run_as_user() {
     if [[ "$(id -un)" == "$TARGET_USER" ]]; then
@@ -66,10 +77,12 @@ fi
 
 # 1. DNF5 и RPM Fusion
 has_rpmfusion_repo() {
-    if dnf repolist --enabled 2>/dev/null | grep -qE 'rpmfusion-free|rpmfusion-nonfree'; then
-        return 0
-    fi
-    ls /etc/yum.repos.d/*rpmfusion*free*.repo /etc/yum.repos.d/*rpmfusion*nonfree*.repo >/dev/null 2>&1
+    local repo_file
+    for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
+        [[ -f "$repo_file" ]] && return 0
+    done
+
+    dnf repolist --enabled 2>/dev/null | grep -qiE 'rpmfusion-(free|nonfree)'
 }
 
 appstream_extra=""
@@ -84,33 +97,35 @@ if grep -q "^\[main\]" /etc/dnf/dnf.conf 2>/dev/null && \
    has_rpmfusion_repo; then
     ok "1. DNF5 настроен ([main], defaultyes, IPv4, 5 потоков) и репозитории RPM Fusion подключены${appstream_extra}"
 else
-    fail "1. Настройки DNF5 или репозитории RPM Fusion не активны"
+    fail "1. Настройки DNF5 или репозитории RPM Fusion не активны" "1"
 fi
 
 # 2. Btrfs Assistant, Snapper и автоснимки DNF5
 snapper_user_ok=0
 if [[ -f /etc/snapper/configs/root ]]; then
-    if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
-        snapper_user_ok=1
-    else
-        allow_users_val="$( { sudo snapper -c root get-config 2>/dev/null | awk -F'[|│]' '/ALLOW_USERS/{gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2; exit}' || sudo awk -F'"' '/^[[:space:]]*ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null; } || true)"
-        for u in ${allow_users_val//,/ }; do
-            if [[ "$u" == "$TARGET_USER" ]]; then
-                snapper_user_ok=1
-                break
-            fi
-        done
-    fi
+    allow_users_val="$( { sudo snapper -c root get-config 2>/dev/null | awk -F'[|│]' '/ALLOW_USERS/{gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2; exit}' || sudo awk -F'"' '/^[[:space:]]*ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null; } || true)"
+    for u in ${allow_users_val//,/ }; do
+        if [[ "$u" == "$TARGET_USER" ]]; then
+            snapper_user_ok=1
+            break
+        fi
+    done
+fi
+
+snapper_hook_ok=0
+if [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]] || \
+   [[ -f /usr/share/dnf5/libdnf5-plugins/actions.d/snapper.actions ]]; then
+    snapper_hook_ok=1
 fi
 
 if command -v btrfs-assistant >/dev/null 2>&1 && \
    [[ -f /etc/snapper/configs/root ]] && \
    [[ "$snapper_user_ok" -eq 1 ]] && \
-   [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]] && \
+   [[ "$snapper_hook_ok" -eq 1 ]] && \
    systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null; then
     ok "2. Btrfs Assistant, Snapper (root + ALLOW_USERS), таймер очистки и хук DNF5 настроены"
 else
-    fail "2. Btrfs Assistant, конфиг Snapper, ALLOW_USERS, таймер или хук DNF5 не настроены"
+    fail "2. Btrfs Assistant, конфиг Snapper, ALLOW_USERS, таймер или хук DNF5 не настроены" "2"
 fi
 
 # 3. Графический стек (NVIDIA + intel-media-driver + Vulkan с учётом RTD3)
@@ -130,14 +145,14 @@ if [[ "$nvidia_ok" -eq 1 ]] && \
    rpm -q mesa-demos >/dev/null 2>&1; then
     ok "3. Графический стек активен (NVIDIA + intel-media-driver + Vulkan + vulkan-tools + mesa-demos)"
 else
-    fail "3. Драйвер NVIDIA не активен или отсутствуют intel-media-driver / vulkan-loader / vulkan-tools / mesa-demos"
+    fail "3. Драйвер NVIDIA не активен или отсутствуют intel-media-driver / vulkan-loader / vulkan-tools / mesa-demos" "3"
 fi
 
 # 4. ZRAM
 if swapon --show 2>/dev/null | grep -q "zram"; then
     ok "4. Сжатая память ZRAM активна"
 else
-    fail "4. ZRAM не активен (проверьте swapon --show)"
+    fail "4. ZRAM не активен (проверьте swapon --show)" "4"
 fi
 
 # 5. Сетевой планировщик CAKE + BBR и Wi-Fi powersave off
@@ -146,7 +161,7 @@ if [[ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)" == "bbr" ]] && 
    [[ -f /etc/NetworkManager/conf.d/wifi-powersave-off.conf ]]; then
     ok "5. Сеть: CAKE + BBR активны, энергосбережение Wi-Fi отключено"
 else
-    fail "5. Сетевой стек CAKE + BBR или правило Wi-Fi powersave не применены"
+    fail "5. Сетевой стек CAKE + BBR или правило Wi-Fi powersave не применены" "5"
 fi
 
 # 6. Ядерные твики памяти и CPU
@@ -158,23 +173,37 @@ if [[ "$(sysctl -n vm.swappiness 2>/dev/null)" == "180" ]] && \
    [[ "$(sysctl -n kernel.split_lock_mitigate 2>/dev/null)" == "0" ]]; then
     ok "6. Ядерные твики памяти и CPU (swappiness=180, max_map_count, vfs_cache=50, compaction=0, nmi_watchdog=0, split_lock=0) применены"
 else
-    fail "6. Ядерные твики sysctl применены не полностью"
+    fail "6. Ядерные твики sysctl применены не полностью" "6"
 fi
 
 # 7. Устройство ntsync и udev
+# [FIX] OK только если настроены И udev-правила, И modules-load; отдельно различаем наличие /dev/ntsync
+ntsync_udev_ok=0
 if [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && \
-   grep -q "ntsync" /etc/udev/rules.d/99-gaming-optimizations.rules && \
-   [[ -c /dev/ntsync ]]; then
-    ok "7. Правила udev (ntsync) применены и устройство /dev/ntsync доступно"
+   grep -q "ntsync" /etc/udev/rules.d/99-gaming-optimizations.rules; then
+    ntsync_udev_ok=1
+fi
+ntsync_modload_ok=0
+if [[ -f /etc/modules-load.d/ntsync.conf ]] || \
+   [[ -f /usr/lib/modules-load.d/ntsync.conf ]]; then
+    ntsync_modload_ok=1
+fi
+
+if [[ "$ntsync_udev_ok" -eq 1 && "$ntsync_modload_ok" -eq 1 ]]; then
+    if [[ -c /dev/ntsync ]]; then
+        ok "7. NTSYNC: udev-правила применены, /dev/ntsync доступен"
+    else
+        ok "7. NTSYNC: настроен (udev + modules-load), /dev/ntsync появится при первом запуске игры"
+    fi
 else
-    fail "7. Правила udev 99-gaming-optimizations.rules не найдены или /dev/ntsync отсутствует (проверьте перезагрузку/ядро)"
+    fail "7. NTSYNC настроен не полностью: udev=${ntsync_udev_ok}, modules-load=${ntsync_modload_ok}, /dev/ntsync=$([[ -c /dev/ntsync ]] && echo yes || echo no)" "7"
 fi
 
 # 8. Лимит логов journald
 if [[ -f /etc/systemd/journald.conf.d/99-size-limit.conf ]]; then
     ok "8. Лимит размера логов systemd-journald (150 МБ) настроен"
 else
-    fail "8. Лимит логов journald не применён"
+    fail "8. Лимит логов journald не применён" "8"
 fi
 
 # 9. Кодеки FFmpeg, Bluetooth-аудио и драйвер VA-API NVIDIA
@@ -182,13 +211,16 @@ missing_9=()
 if ! command -v ffmpeg >/dev/null 2>&1 || ! rpm -q ffmpeg >/dev/null 2>&1; then
     missing_9+=("ffmpeg")
 fi
-for pkg in libva-nvidia-driver libfreeaptx libldac fdk-aac; do
+if ! rpm -q libva-nvidia-driver >/dev/null 2>&1 && ! rpm -q nvidia-vaapi-driver >/dev/null 2>&1; then
+    missing_9+=("libva-nvidia-driver/nvidia-vaapi-driver")
+fi
+for pkg in libfreeaptx libldac fdk-aac; do
     rpm -q "$pkg" >/dev/null 2>&1 || missing_9+=("$pkg")
 done
 if [[ ${#missing_9[@]} -eq 0 ]]; then
     ok "9. Полные кодеки FFmpeg, Bluetooth-кодеки (aptx/ldac/aac) и VA-API NVIDIA установлены"
 else
-    fail "9. Не установлены компоненты: ${missing_9[*]}"
+    fail "9. Не установлены компоненты: ${missing_9[*]}" "9"
 fi
 
 # 10. PipeWire
@@ -196,7 +228,7 @@ if [[ -f "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" ]]
    grep -q "default.clock.rate = 48000" "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" 2>/dev/null; then
     ok "10. Конфигурация PipeWire (48000 Гц) создана"
 else
-    fail "10. Отсутствует или неверно настроен конфиг PipeWire"
+    fail "10. Отсутствует или неверно настроен конфиг PipeWire" "10"
 fi
 
 # 11. Игровое окружение, враппер nvgame и базовые утилиты (Git, Kate, ADB)
@@ -210,7 +242,7 @@ done
 if [[ ${#missing_11[@]} -eq 0 ]]; then
     ok "11. Игровое окружение (Steam, GameMode, nvgame) и утилиты (Git, Kate, ADB) установлены"
 else
-    fail "11. Не найдены/не установлены: ${missing_11[*]}"
+    fail "11. Не найдены/не установлены: ${missing_11[*]}" "11"
 fi
 
 # 12. Блокировка iTCO_wdt
@@ -219,7 +251,7 @@ if grep -q "blacklist iTCO_wdt" /etc/modprobe.d/watchdog.conf 2>/dev/null && \
    ! lsmod | grep -q "^iTCO_wdt"; then
     ok "12. Аппаратный таймер iTCO_wdt заблокирован (modprobe + GRUB)"
 else
-    fail "12. Модуль iTCO_wdt не заблокирован в GRUB или всё ещё загружен (проверьте перезагрузку)"
+    fail "12. Модуль iTCO_wdt не заблокирован в GRUB или всё ещё загружен (проверьте перезагрузку)" "12"
 fi
 
 # 13. Профиль Konsole, Fish, Starship и Nano
@@ -237,7 +269,7 @@ command -v starship >/dev/null 2>&1 || missing_13+=("starship")
 if [[ ${#missing_13[@]} -eq 0 ]]; then
     ok "13. Терминал: Konsole (Fish + 10pt + Newbl1nk + Nerd Font), Starship и Nano настроены"
 else
-    fail "13. Не хватает/не настроено: ${missing_13[*]}"
+    fail "13. Не хватает/не настроено: ${missing_13[*]}" "13"
 fi
 
 # 14. Div Acer Manager Max (DAMX), модуль ядра linuwu_sense и автопересборка на новом ядре
@@ -251,9 +283,8 @@ systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null || missing
 if [[ ${#missing_14[@]} -eq 0 ]]; then
     ok "14. Div Acer Manager Max (DAMX), linuwu_sense и автопересборка на новом ядре активны"
 else
-    # FIX #7: local вне функции не работает — используем обычную переменную
     missing_14_str="$(IFS=', '; echo "${missing_14[*]}")"
-    fail "14. ${missing_14_str}"
+    fail "14. ${missing_14_str}" "14"
 fi
 
 # 15. Состояние служб systemd
@@ -261,7 +292,7 @@ FAILED_UNITS=$(systemctl --failed --no-legend 2>/dev/null | grep -c . || true)
 if [[ "$FAILED_UNITS" -eq 0 ]]; then
     ok "15. Упавшие системные службы (systemd failed units) отсутствуют"
 else
-    fail "15. Обнаружены упавшие службы systemd ($FAILED_UNITS шт.)"
+    fail "15. Обнаружены упавшие службы systemd ($FAILED_UNITS шт.)" "15"
 fi
 
 # 16. Локаль (ru_RU интерфейс и время, uk_UA форматы) и часовой пояс Europe/Kyiv
@@ -275,7 +306,7 @@ if [[ "$CURRENT_TZ" == "Europe/Kyiv" ]] && \
    ! grep -q "^LC_TIME=" "$USER_HOME/.config/plasma-localerc" 2>/dev/null; then
     ok "16. Локаль (ru_RU интерфейс и время, uk_UA форматы) и часовой пояс Europe/Kyiv настроены"
 else
-    fail "16. Проверьте часовой пояс (Europe/Kyiv), /etc/locale.conf и ~/.config/plasma-localerc"
+    fail "16. Проверьте часовой пояс (Europe/Kyiv), /etc/locale.conf и ~/.config/plasma-localerc" "16"
 fi
 
 echo -e "\n${CYAN}======================================================================${NC}"
@@ -283,13 +314,20 @@ echo -e "  ИТОГ ПРОВЕРКИ: ${GREEN}УСПЕШНО: ${PASS}${NC} | ${R
 if [[ "$FAIL" -eq 0 ]]; then
     echo -e "  ${GREEN}Все проверки пройдены! Система полностью настроена.${NC}"
 else
+    failed_list_str="$(IFS=', '; echo "${FAILED_ITEMS[*]}")"
+    echo -e "  ${RED}Проваленные пункты: № ${failed_list_str}.${NC}"
     echo -e "  ${RED}Обнаружены замечания. Если вы только что завершили этап, перезагрузите ноутбук (пункт 5 меню).${NC}"
 fi
 echo -e "${CYAN}======================================================================${NC}"
 
-STATUS_FILE="${XDG_RUNTIME_DIR:-/tmp}/fedora_verify_last.status"
+# [FIX] статус-файл в ~/.cache — его читает меню install.sh
+STATUS_FILE="${USER_HOME}/.cache/fedora_verify_last.status"
+mkdir -p "${USER_HOME}/.cache" 2>/dev/null || true
 TOTAL_CHECKS=$(( PASS + FAIL ))
 printf '%s/%s\n' "$PASS" "$TOTAL_CHECKS" > "$STATUS_FILE" 2>/dev/null || true
+if [[ -f "$STATUS_FILE" && "$(id -un)" == "root" ]]; then
+    chown "$TARGET_USER:$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")" "$STATUS_FILE" 2>/dev/null || true
+fi
 
 echo -e "${CYAN}  Сводка оборудования:${NC}"
 if command -v nvidia-smi >/dev/null 2>&1; then

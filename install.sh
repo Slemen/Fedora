@@ -20,7 +20,6 @@ fi
 
 REPO_RAW="https://raw.githubusercontent.com/Slemen/Fedora/main"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# FIX #15: уникальный WORK_DIR через mktemp -d
 WORK_DIR="$(mktemp -d /tmp/fedora_slemen_post.XXXXXX)"
 
 cleanup() {
@@ -71,7 +70,6 @@ resolve_target_user() {
     printf '%s' "$candidate"
 }
 
-# FIX #8: проверка, что меню запущено не от root
 if [[ "$(resolve_target_user)" == "root" ]]; then
     echo -e "${RED}Ошибка: запустите меню от имени обычного пользователя (не root).${NC}" >&2
     exit 1
@@ -121,13 +119,21 @@ graceful_reboot() {
     systemctl reboot 2>/dev/null || sudo reboot
 }
 
+# [FIX] Ctrl+C во время отсчёта отменяет перезагрузку и возвращает в меню, а не убивает install.sh
 reboot_with_countdown() {
     local total=6
     local bar_width=20
     local remaining="$total"
+    local cancelled=0
 
     echo -e "\n${YELLOW}Подготовка к перезагрузке ноутбука... (нажмите Ctrl+C для отмены)${NC}"
+
+    trap 'cancelled=1' INT
+
     while [[ $remaining -gt 0 ]]; do
+        if [[ $cancelled -eq 1 ]]; then
+            break
+        fi
         local elapsed=$(( total - remaining ))
         local filled=$(( elapsed * bar_width / total ))
         [[ $filled -gt $bar_width ]] && filled=$bar_width
@@ -141,9 +147,18 @@ reboot_with_countdown() {
         fi
 
         printf "\r${CYAN}[%s] Перезагрузка через %2d сек...${NC}" "$bar" "$remaining"
-        sleep 1
+        # sleep в фоне + wait, чтобы SIGINT прерывал ожидание, а не убивал скрипт
+        sleep 1 &
+        wait $! 2>/dev/null || true
         remaining=$(( remaining - 1 ))
     done
+
+    trap - INT
+
+    if [[ $cancelled -eq 1 ]]; then
+        printf "\r${YELLOW}Перезагрузка отменена. Возврат в меню...%*s${NC}\n" 20 ""
+        return 0
+    fi
 
     local full_bar
     full_bar="$(repeat_char '#' "$bar_width")"
@@ -156,7 +171,6 @@ is_shutting_down() {
     sys_state="$(systemctl is-system-running 2>/dev/null || true)"
     [[ "$sys_state" == "stopping" ]] && return 0
     pgrep -x "plasma-shutdown" >/dev/null 2>&1 && return 0
-    # FIX #11: "хотя бы один" вместо "все"
     if command -v systemctl >/dev/null 2>&1 && \
        { systemctl is-active --quiet systemd-reboot.target 2>/dev/null || \
          systemctl is-active --quiet systemd-poweroff.target 2>/dev/null; }; then
@@ -198,7 +212,8 @@ while true; do
     latest_kver="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
     latest_kver="${latest_kver:-$running_kver}"
     fedora_rel="$(rpm -E %fedora 2>/dev/null || echo '?')"
-    free_root="$(df -h / 2>/dev/null | awk 'NR==2 {print $4}' || echo '?')"
+    free_root="$(df -h / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+    free_root="${free_root:-н/д}"
     up_str="$(uptime -p 2>/dev/null | sed 's/^up //' || true)"
     snap_info="$(get_snapper_info)"
     power_info="$(get_power_info)"
@@ -282,7 +297,8 @@ while true; do
 
     S4="   "
     verify_note=""
-    STATUS_FILE="${XDG_RUNTIME_DIR:-/tmp}/fedora_verify_last.status"
+    # [FIX] статус-файл теперь в ~/.cache — там, куда пишет 04_verify_setup.sh
+    STATUS_FILE="${local_home:-$HOME}/.cache/fedora_verify_last.status"
     if [[ -f "$STATUS_FILE" ]]; then
         v_raw="$(head -n 1 "$STATUS_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
         if [[ "$v_raw" =~ ^([0-9]+)/([0-9]+)$ ]]; then
@@ -302,6 +318,9 @@ while true; do
     echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v61)       ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
     echo -e "  Система  : Fedora ${fedora_rel} | Ядро: ${running_kver} | Питание: ${power_info}"
+    if [[ "$running_kver" != "$latest_kver" ]]; then
+        echo -e "  ${RED}[!] Загружено ядро ${running_kver}, установлено ${latest_kver} — требуется перезагрузка.${NC}"
+    fi
     echo -e "  Диск/Сн. : Свободно на /: ${free_root}${up_str:+ | Uptime: $up_str} | Снимок: ${snap_info}"
     echo -e "  Состояние: ${gpu_status} | ${sense_status}"
     echo -e "${CYAN}----------------------------------------------------------------------${NC}"
@@ -312,15 +331,13 @@ while true; do
     echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук (обязательно после Этапов 1, 2 и 3)"
     echo -e "  ${RED}0)${NC}     Выход"
     echo -e "${CYAN}----------------------------------------------------------------------${NC}"
-    echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[!]${NC} замечания   ${YELLOW}[↻]${NC} нужен ребут/перевход   [ ] не выполнено"
+    echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[!]${NC} замечания (проверьте Этап 4)   ${YELLOW}[↻]${NC} нужен ребут/перевход   [ ] не выполнено"
     echo -e "${CYAN}======================================================================${NC}"
     read -rp "Выберите пункт [0-5]: " choice </dev/tty
-    # FIX #9: обрезка пробелов
     choice="${choice//[[:space:]]/}"
 
     case "$choice" in
         1)
-            # FIX #12: вывод кода возврата
             run_step "01_base_and_nvidia.sh" || echo -e "${YELLOW}[!] Этап 1 завершился с кодом $?.${NC}"
             wait_for_menu_return
             ;;
@@ -337,7 +354,6 @@ while true; do
             wait_for_menu_return
             ;;
         5)
-            # FIX #10: sudo -v перед ребутом
             sudo -v </dev/tty 2>/dev/null || true
             reboot_with_countdown
             ;;

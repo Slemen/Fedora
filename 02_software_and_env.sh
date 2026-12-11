@@ -99,9 +99,41 @@ run_as_user() {
     fi
 }
 
+# Однократная резервная копия существующего файла перед перезаписью (*.pre-nitro.bak).
+# Копия создаётся только один раз, поэтому повторный запуск не затирает оригинал.
+backup_user_file() {
+    local f="$1"
+    if [[ -f "$f" && ! -e "${f}.pre-nitro.bak" ]]; then
+        run_as_user cp -p "$f" "${f}.pre-nitro.bak" 2>/dev/null || true
+        echo -e "${CYAN}[i] Резервная копия: ${f}.pre-nitro.bak${NC}"
+    fi
+}
+
+backup_root_file() {
+    local f="$1"
+    if sudo test -f "$f" && ! sudo test -e "${f}.pre-nitro.bak"; then
+        sudo cp -p "$f" "${f}.pre-nitro.bak" 2>/dev/null || true
+        echo -e "${CYAN}[i] Резервная копия: ${f}.pre-nitro.bak${NC}"
+    fi
+}
+
 FED_REL="$(rpm -E %fedora 2>/dev/null || echo 43)"
 if ! curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${FED_REL}&arch=x86_64" >/dev/null 2>&1 && ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
     echo -e "${RED}Ошибка: нет подключения к интернету (не удалось достучаться до fedoraproject.org). Проверьте сеть и повторите.${NC}" >&2
+    exit 1
+fi
+
+# [FIX] проверяем, что RPM Fusion подключён (Этап 1 выполнен), иначе gstreamer1-plugins-bad-freeworld не установится
+has_rpmfusion_repo() {
+    local repo_file
+    for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
+        [[ -f "$repo_file" ]] && return 0
+    done
+    dnf repolist --enabled 2>/dev/null | grep -qiE 'rpmfusion-(free|nonfree)'
+}
+
+if ! has_rpmfusion_repo; then
+    echo -e "${RED}Ошибка: репозитории RPM Fusion не подключены. Сначала выполните Этап 1 (01_base_and_nvidia.sh).${NC}" >&2
     exit 1
 fi
 
@@ -124,7 +156,6 @@ else
     sudo dnf install -y ffmpeg
 fi
 sudo dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav libfreeaptx libldac fdk-aac
-# FIX #5: fallback для VA-API драйвера NVIDIA
 sudo dnf install -y libva-nvidia-driver 2>/dev/null || \
     sudo dnf install -y nvidia-vaapi-driver 2>/dev/null || \
     echo -e "${YELLOW}[!] VA-API драйвер NVIDIA не найден в репозиториях, пропускаем.${NC}"
@@ -133,11 +164,21 @@ echo -e "${GREEN}✔ Кодеки FFmpeg, GStreamer и VA-API установле
 STEP="установка Steam, GameMode, утилит и словаря"
 STEP_TS=$SECONDS
 echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, Fish, Kate, ADB и Hunspell-RU...${NC}"
-# FIX #4, #6: unzip добавлен, gamemode.i686 и nano-default-editor вынесены с fallback
 sudo dnf install -y steam gamemode fish kate android-tools hunspell-ru unzip
-sudo dnf install -y gamemode.i686 2>/dev/null || echo -e "${YELLOW}[!] gamemode.i686 недоступен, пропускаем.${NC}"
-sudo dnf install -y nano-default-editor 2>/dev/null || sudo dnf install -y nano 2>/dev/null || true
-sudo usermod -aG gamemode "$TARGET_USER"
+sudo dnf install -y gamemode.i686 2>/dev/null || echo -e "${CYAN}[i] gamemode.i686 недоступен в репозиториях — 32-битная поддержка GameMode не критична для большинства игр.${NC}"
+if ! sudo dnf install -y nano-default-editor 2>/dev/null; then
+    if sudo dnf install -y nano 2>/dev/null; then
+        echo -e "${CYAN}[i] nano-default-editor не установлен (возможен конфликт с другим редактором), но nano доступен.${NC}"
+    else
+        echo -e "${YELLOW}[!] Не удалось установить nano — проверьте вручную.${NC}"
+    fi
+fi
+# [FIX] проверяем наличие группы gamemode, чтобы usermod не упал
+if getent group gamemode >/dev/null 2>&1; then
+    sudo usermod -aG gamemode "$TARGET_USER"
+else
+    echo -e "${YELLOW}[!] Группа gamemode не найдена (пакет gamemode не установлен?) — пропускаем добавление пользователя.${NC}"
+fi
 
 DOCS_BASE="$USER_HOME/Документы"
 [[ -d "$DOCS_BASE" ]] || DOCS_BASE="$USER_HOME/Documents"
@@ -156,6 +197,7 @@ if command -v flatpak >/dev/null 2>&1; then
     sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 fi
 
+backup_user_file "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf"
 run_as_user tee "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" > /dev/null << 'EOF'
 context.properties = {
     default.clock.rate = 48000
@@ -286,6 +328,7 @@ FONT_SIZE="10"
 
 run_as_user mkdir -p "$USER_HOME/.config/fish" "$USER_HOME/.local/share/konsole"
 
+backup_user_file "$USER_HOME/.config/starship.toml"
 run_as_user tee "$USER_HOME/.config/starship.toml" > /dev/null << 'EOF'
 add_newline = false
 
@@ -306,6 +349,7 @@ truncation_length = 6
 truncation_symbol = ""
 EOF
 
+backup_user_file "$USER_HOME/.config/fish/config.fish"
 run_as_user tee "$USER_HOME/.config/fish/config.fish" > /dev/null << 'EOF'
 set -g -x fish_greeting ''
 
@@ -335,6 +379,7 @@ if status is-interactive
 end
 EOF
 
+backup_user_file "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme"
 run_as_user tee "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme" > /dev/null << 'EOF'
 [Background]
 Color=27,35,44
@@ -434,6 +479,7 @@ Opacity=1
 Wallpaper=
 EOF
 
+backup_user_file "$USER_HOME/.local/share/konsole/Fish.profile"
 run_as_user tee "$USER_HOME/.local/share/konsole/Fish.profile" > /dev/null << EOF
 [Appearance]
 ColorScheme=Newbl1nk
@@ -445,11 +491,11 @@ Name=Fish
 Parent=FALLBACK/
 EOF
 
-# FIX #13: проверка наличия kwriteconfig6
 if command -v kwriteconfig6 >/dev/null 2>&1; then
     run_as_user kwriteconfig6 --file "$USER_HOME/.config/konsolerc" --group "Desktop Entry" --key "DefaultProfile" "Fish.profile" || true
 fi
 
+backup_user_file "$USER_HOME/.nanorc"
 run_as_user tee "$USER_HOME/.nanorc" > /dev/null << 'EOF'
 set historylog
 set linenumbers
@@ -462,6 +508,7 @@ set keycolor bold,green
 bind ^S savefile main
 include "/usr/share/nano/*.nanorc"
 EOF
+backup_root_file /root/.nanorc
 sudo install -m 0644 -o root -g root "$USER_HOME/.nanorc" /root/.nanorc
 echo -e "${GREEN}✔ Starship, шрифт Nerd Font и оболочка Fish настроены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
@@ -496,6 +543,14 @@ graceful_reboot() {
     systemctl reboot 2>/dev/null || sudo -n reboot 2>/dev/null || sudo reboot
 }
 
+is_no_answer() {
+    local a="${1//[[:space:]]/}"
+    case "$a" in
+        [Nn]|[Nn][Oo]|н|Н|нет|Нет|НЕТ) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 prompt_reboot_timer() {
     local timeout=15
     local reply=""
@@ -505,7 +560,7 @@ prompt_reboot_timer() {
 
     echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, введите N + Enter для отмены перезагрузки): ${NC}"
     if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
-        if [[ "$reply" =~ ^[NnНн]$ ]]; then
+        if is_no_answer "$reply"; then
             echo -e "${CYAN}Автоперезагрузка отменена. Вы можете перезагрузить ноутбук позже через пункт 5 меню.${NC}"
             return 0
         fi
@@ -525,9 +580,14 @@ DOCS_BASE="$USER_HOME/Документы"
 [[ -d "$DOCS_BASE" ]] || DOCS_BASE="$USER_HOME/Documents"
 REPO_TARGET="$DOCS_BASE/Fedora"
 [[ -d "$REPO_TARGET" ]] || REPO_TARGET="$USER_HOME/Fedora"
-REPO_STATUS="уже существует"
-[[ -d "$REPO_TARGET/.git" ]] && REPO_STATUS="готов ($REPO_TARGET)" || [[ -d "$REPO_TARGET" ]] && REPO_STATUS="каталог создан ($REPO_TARGET)" || REPO_STATUS="не клонирован"
-FFMPEG_VER="$(ffmpeg -version 2>/dev/null | awk 'NR==1{print $3}' || echo 'установлен')"
+if [[ -d "$REPO_TARGET/.git" ]]; then
+    REPO_STATUS="готов ($REPO_TARGET)"
+elif [[ -d "$REPO_TARGET" ]]; then
+    REPO_STATUS="каталог создан, но это не git-репозиторий ($REPO_TARGET)"
+else
+    REPO_STATUS="не клонирован (проверьте сеть или склонируйте вручную)"
+fi
+FFMPEG_VER="$(ffmpeg -version 2>/dev/null | awk 'NR==1{print $3}' | sed 's/^n//' || echo 'установлен')"
 echo -e "\n${GREEN}======================================================================${NC}"
 echo -e "${GREEN}  ЭТАП 2 ЗАВЕРШЁН! Перед запуском Этапа 3 необходима перезагрузка.    ${NC}"
 echo -e "${GREEN}======================================================================${NC}"
