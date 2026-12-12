@@ -321,7 +321,7 @@ while true; do
     if [[ "$running_kver" != "$latest_kver" ]]; then
         echo -e "  ${RED}[!] Загружено ядро ${running_kver}, установлено ${latest_kver} — требуется перезагрузка.${NC}"
     fi
-    echo -e "  Диск/Сн. : Свободно на /: ${free_root}${up_str:+ | Uptime: $up_str} | Снимок: ${snap_info}"
+    echo -e "  Диск и снимок : Свободно на /: ${free_root}${up_str:+ | Время работы: $up_str} | Снимок: ${snap_info}"
     echo -e "  Состояние: ${gpu_status} | ${sense_status}"
     echo -e "${CYAN}----------------------------------------------------------------------${NC}"
     echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Btrfs Assistant, NVIDIA, sysctl, Wi-Fi"
