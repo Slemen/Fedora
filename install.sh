@@ -214,7 +214,7 @@ while true; do
     fedora_rel="$(rpm -E %fedora 2>/dev/null || echo '?')"
     free_root="$(df -h / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
     free_root="${free_root:-н/д}"
-    up_str="$(uptime -p 2>/dev/null | sed 's/^up //' || true)"
+    up_str="$(uptime -p 2>/dev/null | sed -e 's/^up //' -e 's/ years\?/ г/' -e 's/ months\?/ мес/' -e 's/ weeks\?/ нед/' -e 's/ days\?/ дн/' -e 's/ hours\?/ ч/' -e 's/ minutes\?/ мин/' -e 's/,//g' || true)"
     snap_info="$(get_snapper_info)"
     power_info="$(get_power_info)"
     nv_ver="$(rpm -q --queryformat '%{VERSION}' akmod-nvidia 2>/dev/null || true)"
