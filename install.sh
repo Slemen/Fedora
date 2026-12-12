@@ -202,7 +202,7 @@ get_snapper_info() {
             return 0
         fi
     fi
-    printf 'Snapper: требует sudo'
+    printf 'требует sudo'
 }
 
 while true; do
