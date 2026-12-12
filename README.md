@@ -37,175 +37,258 @@
    Откройте Konsole и запустите:
    ```bash
    curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
+
 Выберите пункт 1, дождитесь завершения и перезагрузите ноутбук по таймеру. (После перезагрузки рекомендуется создать первый снимок в Btrfs Assistant → Snapper → New.)
 
-Этап 2 (Кодеки, Steam, nvgame, Fish и Konsole):
-После перезагрузки запускайте меню уже из локальной папки репозитория:
+    Этап 2 (Кодеки, Steam, nvgame, Fish и Konsole):
+    После перезагрузки запускайте меню уже из локальной папки репозитория:
+    bash
 
-bash
-bash ~/Документы/Fedora/install.sh
-Выберите пункт 2, дождитесь завершения и перезагрузите ноутбук.
-Этап 3 (Div Acer Manager Max — кулеры и батарея):
-Запустите локальное меню:
+    bash ~/Документы/Fedora/install.sh
 
-fish
-bash ~/Документы/Fedora/install.sh
-Выберите пункт 3, дождитесь установки DAMX и перезагрузите ноутбук. (После входа назначьте клавишу Nitro на команду DAMX в Параметрах системы KDE.)
-Этап 4 (Финальная диагностика):
-После перезагрузки после Этапа 3 запустите bash ~/Документы/Fedora/install.sh и выберите пункт 4 для проверки всех 16 пунктов конфигурации.
+    Выберите пункт 2, дождитесь завершения и перезагрузите ноутбук.
+
+    Этап 3 (Div Acer Manager Max — кулеры и батарея):
+    Запустите локальное меню:
+    fish
+
+    bash ~/Документы/Fedora/install.sh
+
+    Выберите пункт 3, дождитесь установки DAMX и перезагрузите ноутбук. (После входа назначьте клавишу Nitro на команду DAMX в Параметрах системы KDE.)
+
+    Этап 4 (Финальная диагностика):
+    После перезагрузки после Этапа 3 запустите bash ~/Документы/Fedora/install.sh и выберите пункт 4 для проверки всех 16 пунктов конфигурации.
+
 Часть I. Чек-лист установки и настройки
-
 Этап 1: Базовая настройка, Btrfs Assistant, NVIDIA, Wi-Fi и udev (01_base_and_nvidia.sh)
 
-□ 1.1. Проверка сети (fedoraproject.org) и настройка пакетного менеджера DNF5 (/etc/dnf/dnf.conf): [main], defaultyes=True, ip_resolve=4, max_parallel_downloads=5.
-□ 1.2. Подключение репозиториев RPM Fusion (Free и Nonfree), метаданных AppStream (rpmfusion-free-appstream-data, rpmfusion-nonfree-appstream-data для KDE Discover) и fedora-cisco-openh264.
-□ 1.3. Настройка локали (LANG=ru_RU.UTF-8 и uk_UA.UTF-8 для числовых/денежных и остальных форматов, с удалением LC_TIME= из /etc/locale.conf и записью ~/.config/plasma-localerc без LC_TIME), часового пояса Europe/Kyiv, полное обновление системы, установка Btrfs Assistant + Snapper (libdnf5-plugin-actions), создание конфигурации root, настройка SYNC_ACL=yes, TIMELINE_CREATE="no", NUMBER_LIMIT="10" и NUMBER_LIMIT_IMPORTANT="5", безопасное обновление ALLOW_USERS (с сохранением существующих пользователей без root), включение snapper-cleanup.timer и snapper-timeline.timer, настройка автоснимков при dnf upgrade через отдельные скрипты /usr/local/bin/dnf-snapper-{pre,post} и /etc/dnf/libdnf5-plugins/actions.d/snapper.actions (с проверкой, что libdnf5-plugin-actions установлен и хук создан).
-□ 1.4. Установка графического стека (kernel-devel, akmod-nvidia, CUDA, vulkan-tools, mesa-demos, intel-media-driver и опционально intel-vpl-gpu-rt при наличии в репозитории), запуск/контроль сборки модуля через akmods для целевого ядра с индикатором прогресса, выводом хвоста лога при ошибках, проверкой логов ошибок (включая weak-updates и общий akmods.log) и замером времени шага.
-□ 1.5. Ядерные и сетевые твики sysctl (/etc/sysctl.d/99-nitro-tweaks.conf) и Wi-Fi:
-Сетевой планировщик CAKE + BBR (net.core.default_qdisc = cake, net.ipv4.tcp_congestion_control = bbr)
-Автозагрузка модулей tcp_bbr, sch_cake и ntsync (/etc/modules-load.d/, с информационным пояснением о совместимости с Fedora 45+)
-Отключение энергосбережения Wi-Fi (/etc/NetworkManager/conf.d/wifi-powersave-off.conf)
-Оптимизация памяти, ZRAM и CPU: vm.swappiness = 180, vm.max_map_count = 2147483642, vm.vfs_cache_pressure = 50, vm.compaction_proactiveness = 0, kernel.nmi_watchdog = 0, kernel.split_lock_mitigate = 0
-□ 1.6. Правила udev (/etc/udev/rules.d/99-gaming-optimizations.rules):
-Доступ к устройству синхронизации /dev/ntsync для Wine/Proton
-□ 1.7. Ограничение размера логов systemd-journald до 150 МБ.
-□ 1.8. Надёжная блокировка аппаратного таймера iTCO_wdt (modprobe.d, немедленная выгрузка модуля и grubby).
-□ 1.9. Перезагрузка (автоматически через 15 сек по завершении этапа или вручную через пункт 5 меню) и создание первого эталонного снимка в Btrfs Assistant (вкладка Snapper → New).
+    □
+
+    1.1. Проверка сети (fedoraproject.org) и настройка пакетного менеджера DNF5 (/etc/dnf/dnf.conf): [main], defaultyes=True, ip_resolve=4, max_parallel_downloads=5.
+    □
+
+    1.2. Подключение репозиториев RPM Fusion (Free и Nonfree), метаданных AppStream (rpmfusion-free-appstream-data, rpmfusion-nonfree-appstream-data для KDE Discover) и fedora-cisco-openh264.
+    □
+
+    1.3. Настройка локали (LANG=ru_RU.UTF-8 и uk_UA.UTF-8 для числовых/денежных и остальных форматов, с удалением LC_TIME= из /etc/locale.conf и записью ~/.config/plasma-localerc без LC_TIME), часового пояса Europe/Kyiv, полное обновление системы, установка Btrfs Assistant + Snapper (libdnf5-plugin-actions), создание конфигурации root, настройка SYNC_ACL=yes, TIMELINE_CREATE="no", NUMBER_LIMIT="10" и NUMBER_LIMIT_IMPORTANT="5", безопасное обновление ALLOW_USERS (с сохранением существующих пользователей без root и fallback-проверкой, что пользователь реально попал в ALLOW_USERS), включение snapper-cleanup.timer и snapper-timeline.timer, настройка автоснимков при dnf upgrade через отдельные скрипты /usr/local/bin/dnf-snapper-{pre,post} и /etc/dnf/libdnf5-plugins/actions.d/snapper.actions (с проверкой, что libdnf5-plugin-actions установлен и хук создан).
+    □
+
+    1.4. Установка графического стека (kernel-devel, akmod-nvidia, CUDA, vulkan-tools, mesa-demos, intel-media-driver и опционально intel-vpl-gpu-rt при наличии в репозитории), запуск/контроль сборки модуля через akmods для целевого ядра с индикатором прогресса, выводом хвоста лога при ошибках, проверкой логов ошибок (включая weak-updates и общий akmods.log) и замером времени шага.
+    □
+
+    1.5. Ядерные и сетевые твики sysctl (/etc/sysctl.d/99-nitro-tweaks.conf) и Wi-Fi:
+
+        Сетевой планировщик CAKE + BBR (net.core.default_qdisc = cake, net.ipv4.tcp_congestion_control = bbr)
+
+        Автозагрузка модулей tcp_bbr, sch_cake и ntsync (/etc/modules-load.d/, с информационным пояснением о совместимости с Fedora 45+)
+
+        Отключение энергосбережения Wi-Fi (/etc/NetworkManager/conf.d/wifi-powersave-off.conf)
+
+        Оптимизация памяти, ZRAM и CPU: vm.swappiness = 180, vm.max_map_count = 2147483642, vm.vfs_cache_pressure = 50, vm.compaction_proactiveness = 0, kernel.nmi_watchdog = 0, kernel.split_lock_mitigate = 0
+    □
+
+    1.6. Правила udev (/etc/udev/rules.d/99-gaming-optimizations.rules):
+
+        Доступ к устройству синхронизации /dev/ntsync для Wine/Proton
+    □
+
+    1.7. Ограничение размера логов systemd-journald до 150 МБ.
+    □
+
+    1.8. Надёжная блокировка аппаратного таймера iTCO_wdt (modprobe.d, немедленная выгрузка модуля и grubby).
+    □
+
+    1.9. Перезагрузка (автоматически через 15 сек по завершении этапа или вручную через пункт 5 меню) и создание первого эталонного снимка в Btrfs Assistant (вкладка Snapper → New).
+
 Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал (02_software_and_env.sh)
 
-□ 2.1. Проверка сети (fedoraproject.org), замена ffmpeg-free на полный ffmpeg (с --setopt=allow_vendor_change=1, обязательным для DNF5 в Fedora 45), установка кодеков GStreamer, Bluetooth-кодеков (libfreeaptx, libldac, fdk-aac) и драйвера libva-nvidia-driver (с fallback на nvidia-vaapi-driver и замером времени шага).
-□ 2.2. Установка Steam (steam), GameMode (с добавлением пользователя в группу gamemode при её наличии), базовых утилит (fish, kate, android-tools), словаря hunspell-ru, автоклонирование репозитория в ~/Документы/Fedora (или ~/Documents/Fedora) при его отсутствии и замер времени шага.
-□ 2.3. Подключение системного репозитория Flathub, настройка частоты дискретизации PipeWire (default.clock.rate = 48000 на динамическом буфере без принудительного min-quantum) и исключение каталога ~/.local/share/Steam из индексатора файлов KDE Baloo (с сохранением уже существующих исключённых папок и перезапуском kde-baloo.service).
-□ 2.4. Создание враппера /usr/local/bin/nvgame (с проверкой наличия аргументов и gamemoderun при запуске, защитой от запуска от root):
-Дискретная карта NVIDIA + gamemoderun (с fallback при отсутствии gamemoderun)
-Кэш шейдеров NVIDIA (до 10 ГБ) в ~/.cache/nvidia/GLCache и DXVK state cache в ~/.cache/dxvk без автоочистки
-Параметры запуска игры в Steam: nvgame %command%
-□ 2.5. Прямая установка Starship и шрифта JetBrainsMono Nerd Font (10pt) из официальных релизов GitHub (с проверкой целостности архивов и автоочисткой временных файлов), настройка Fish (алиасы upd, clean, gpuinfo; индикатор времени выполнения команд в минутах и секундах слева перед промптом), смена оболочки пользователя на /usr/bin/fish через usermod, настройка Konsole (профиль Fish + схема Newbl1nk), Nano и замер времени шага.
-□ 2.6. Перезагрузка (15-секундный таймер по завершении этапа или пункт 5 меню) перед Этапом 3.
+    □
+
+    2.1. Проверка сети (fedoraproject.org), замена ffmpeg-free на полный ffmpeg (с --setopt=allow_vendor_change=1, обязательным для DNF5 в Fedora 45), установка кодеков GStreamer, Bluetooth-кодеков (libfreeaptx, libldac, fdk-aac) и драйвера libva-nvidia-driver (с fallback на nvidia-vaapi-driver и замером времени шага).
+    □
+
+    2.2. Установка Steam (steam), GameMode (с добавлением пользователя в группу gamemode при её наличии), базовых утилит (fish, kate, android-tools), словаря hunspell-ru, автоклонирование репозитория в ~/Документы/Fedora (или ~/Documents/Fedora) при его отсутствии и замер времени шага.
+    □
+
+    2.3. Подключение системного репозитория Flathub, настройка частоты дискретизации PipeWire (default.clock.rate = 48000 на динамическом буфере без принудительного min-quantum) и исключение каталога ~/.local/share/Steam из индексатора файлов KDE Baloo (с сохранением уже существующих исключённых папок и перезапуском kde-baloo.service).
+    □
+
+    2.4. Создание враппера /usr/local/bin/nvgame (с проверкой наличия аргументов и gamemoderun при запуске, защитой от запуска от root):
+
+        Дискретная карта NVIDIA + gamemoderun (с fallback при отсутствии gamemoderun)
+
+        Кэш шейдеров NVIDIA (до 10 ГБ) в ~/.cache/nvidia/GLCache и DXVK state cache в ~/.cache/dxvk без автоочистки
+
+        Параметры запуска игры в Steam: nvgame %command%
+    □
+
+    2.5. Прямая установка Starship и шрифта JetBrainsMono Nerd Font (10pt) из официальных релизов GitHub (с проверкой целостности архивов и автоочисткой временных файлов), настройка Fish (алиасы upd, clean, gpuinfo; индикатор времени выполнения команд в минутах и секундах слева перед промптом), смена оболочки пользователя на /usr/bin/fish через usermod, настройка Konsole (профиль Fish + схема Newbl1nk), Nano и замер времени шага.
+    □
+
+    2.6. Перезагрузка (15-секундный таймер по завершении этапа или пункт 5 меню) перед Этапом 3.
+
 Этап 3: Управление ноутбуком Acer Nitro V15-51 (03_install_damx.sh)
 
-□ 3.1. Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка kernel-devel (с проверкой конкретной версии ядра и fallback на актуальный kernel-devel) и компиляция linuwu_sense (с патчем strncpy -> strscpy для совместимости со свежими ядрами; патч применяется только если пробная сборка без него не удалась).
-□ 3.2. Сначала поиск локального архива DAMX-*.tar.xz в ~/Документы или ~/Documents (исключая damx-archives), при его отсутствии — загрузка свежего релиза через GitHub API, а при недоступности API или ошибке загрузки — резервный поиск в damx-archives (либо ручная инструкция), установка, сохранение исходников в /usr/src/linuwu-sense, создание /usr/local/libexec, включение linuwu-sense-rebuild.service (с упорядочиванием Before=damx-daemon.service) для пересборки linuwu_sense на новом ядре, перенос архива в damx-archives и замер времени шага [3/3].
-□ 3.3. Ручная привязка кнопки Nitro на команду DAMX в настройках KDE Plasma.
-□ 3.4. Перезагрузка (15-секундный таймер по завершении этапа или пункт 5 меню) перед Этапом 4 (финальной диагностикой).
+    □
+
+    3.1. Проверка совпадения загруженного ядра с последним установленным, очистка устаревших записей DKMS, установка kernel-devel (с проверкой конкретной версии ядра и fallback на актуальный kernel-devel) и компиляция linuwu_sense (с патчем strncpy -> strscpy для совместимости со свежими ядрами; патч применяется только если пробная сборка без него не удалась).
+    □
+
+    3.2. Сначала поиск локального архива DAMX-*.tar.xz в ~/Документы или ~/Documents (исключая damx-archives), при его отсутствии — загрузка свежего релиза через GitHub API, а при недоступности API или ошибке загрузки — резервный поиск в damx-archives (либо ручная инструкция), установка, сохранение исходников в /usr/src/linuwu-sense, создание /usr/local/libexec, включение linuwu-sense-rebuild.service (с упорядочиванием Before=damx-daemon.service) для пересборки linuwu_sense на новом ядре, перенос архива в damx-archives и замер времени шага [3/3].
+    □
+
+    3.3. Ручная привязка кнопки Nitro на команду DAMX в настройках KDE Plasma.
+    □
+
+    3.4. Перезагрузка (15-секундный таймер по завершении этапа или пункт 5 меню) перед Этапом 4 (финальной диагностикой).
+
 Этап 4: Финальная диагностика (04_verify_setup.sh)
 
-□ 4.1. Проверка всех 16 актуальных пунктов конфигурации после перезагрузки (с явным запросом прав sudo для чтения конфигурации Snapper, проверкой ALLOW_USERS, проверкой работоспособности хука DNF5 — наличие libdnf5-plugin-actions, snapper.actions и обоих скриптов dnf-snapper-{pre,post}, учётом RTD3 для RTX 3050, vm.max_map_count, автопересборки linuwu_sense и регистронезависимой проверкой локалей ru_RU / uk_UA; ожидаемый результат: УСПЕШНО: 16 | ОШИБОК: 0), сохранение статуса в ~/.cache/fedora_verify_last.status для индикатора в меню и вывод сводки оборудования (чтение RTD3 до вызова nvidia-smi, видеокарта, ZRAM, linuwu_sense). Диагностика запускается от обычного пользователя (не root и не через sudo bash без SUDO_USER).
-Часть II. Шпаргалка полезных команд
+    □
 
+    4.1. Проверка всех 16 актуальных пунктов конфигурации после перезагрузки (с явным запросом прав sudo для чтения конфигурации Snapper, проверкой ALLOW_USERS, проверкой работоспособности хука DNF5 — наличие libdnf5-plugin-actions, snapper.actions и обоих скриптов dnf-snapper-{pre,post}, учётом RTD3 для RTX 3050, vm.max_map_count, автопересборки linuwu_sense и регистронезависимой проверкой локалей ru_RU / uk_UA; ожидаемый результат: УСПЕШНО: 16 | ОШИБОК: 0), сохранение статуса в ~/.cache/fedora_verify_last.status для индикатора в меню и вывод сводки оборудования (чтение RTD3 до вызова nvidia-smi, видеокарта, ZRAM, linuwu_sense). Диагностика запускается от обычного пользователя (не root и не через sudo bash без SUDO_USER).
+
+Часть II. Шпаргалка полезных команд
 1. Игры и Steam (NVIDIA + GameMode)
 
-Запуск игры на дискретной NVIDIA с GameMode и кэшем шейдеров 10 ГБ (Параметры запуска в Steam):
+    Запуск игры на дискретной NVIDIA с GameMode и кэшем шейдеров 10 ГБ (Параметры запуска в Steam):
+    text
 
-text
-nvgame %command%
-Проверка активности GameMode (выполнять при запущенной игре):
+    nvgame %command%
 
-fish
-gamemoded -s
-(Ожидаемый ответ: gamemode is active)
-Проверка загрузки видеокарты NVIDIA и списка запущенных игр:
+    Проверка активности GameMode (выполнять при запущенной игре):
+    fish
 
-fish
-gpuinfo
-(Алиас для nvidia-smi)
+    gamemoded -s
+
+    (Ожидаемый ответ: gamemode is active)
+
+    Проверка загрузки видеокарты NVIDIA и списка запущенных игр:
+    fish
+
+    gpuinfo
+
+    (Алиас для nvidia-smi)
+
 2. Управление ноутбуком (Div Acer Manager Max — DAMX)
 
-Запуск графического интерфейса управления кулерами и батареей:
+    Запуск графического интерфейса управления кулерами и батареей:
+    fish
 
-fish
-DAMX
-Проверка статуса фоновой службы DAMX, сервиса автопересборки и модуля ядра linuwu_sense:
+    DAMX
 
-fish
-systemctl status damx-daemon.service linuwu-sense-rebuild.service
-lsmod | grep linuwu_sense
-(Примечание: в выводе systemctl list-unit-files для damx-daemon.service в столбце PRESET может отображаться disabled, при этом сама служба при штатной работе активна и запущена. Также linuwu-sense-rebuild.service имеет тип oneshot без RemainAfterExit=yes, поэтому после успешного выполнения при загрузке его статус inactive (dead) является нормой.)
-(Также в Этапе 4 перед пунктами диагностики выполняется проверка совпадения загруженного ядра (uname -r) со старшим установленным пакетом kernel-core: при расхождении выводится предупреждение о необходимости перезагрузки.)
+    Проверка статуса фоновой службы DAMX, сервиса автопересборки и модуля ядра linuwu_sense:
+    fish
+
+    systemctl status damx-daemon.service linuwu-sense-rebuild.service
+    lsmod | grep linuwu_sense
+
+    (Примечание: в выводе systemctl list-unit-files для damx-daemon.service в столбце PRESET может отображаться disabled, при этом сама служба при штатной работе активна и запущена. Также linuwu-sense-rebuild.service имеет тип oneshot без RemainAfterExit=yes, поэтому после успешного выполнения при загрузке его статус inactive (dead) является нормой.)
+    (Также в Этапе 4 перед пунктами диагностики выполняется проверка совпадения загруженного ядра (uname -r) со старшим установленным пакетом kernel-core: при расхождении выводится предупреждение о необходимости перезагрузки.)
+
 3. Снимки системы Btrfs (Btrfs Assistant + Snapper)
 
-Запуск графического интерфейса управления снимками и подразделами Btrfs:
+    Запуск графического интерфейса управления снимками и подразделами Btrfs:
+    fish
 
-fish
-sudo btrfs-assistant
-Просмотр списка созданных снимков в терминале:
+    sudo btrfs-assistant
 
-fish
-sudo snapper -c root list
-Создание ручного снимка перед экспериментами:
+    Просмотр списка созданных снимков в терминале:
+    fish
 
-fish
-sudo snapper -c root create -d "Перед настройкой"
-Проверка, что автоснимки DNF5 работают (после любого dnf install/dnf upgrade):
+    sudo snapper -c root list
 
-fish
-sudo snapper -c root list | tail -4
-(Ожидаемо: две новые строки с типом pre и post и описанием dnf transaction.)
+    Создание ручного снимка перед экспериментами:
+    fish
+
+    sudo snapper -c root create -d "Перед настройкой"
+
+    Проверка, что автоснимки DNF5 работают (после любого dnf install/dnf upgrade):
+    fish
+
+    sudo snapper -c root list | tail -4
+
+    (Ожидаемо: две новые строки с типом pre и post и описанием dnf transaction.)
+
 4. Обслуживание системы и алиасы Fish
 
-Полное обновление системы (DNF + репозитории + автоснимок Snapper):
+    Полное обновление системы (DNF + репозитории + автоснимок Snapper):
+    fish
 
-fish
-upd
-(Алиас для sudo dnf upgrade -y --refresh)
-Очистка неиспользуемых пакетов и кэша DNF:
+    upd
 
-fish
-clean
-(Алиас для sudo dnf autoremove -y && sudo dnf clean all)
-Проверка упавших системных служб:
+    (Алиас для sudo dnf upgrade -y --refresh)
 
-fish
-systemctl --failed
+    Очистка неиспользуемых пакетов и кэша DNF:
+    fish
+
+    clean
+
+    (Алиас для sudo dnf autoremove -y && sudo dnf clean all)
+
+    Проверка упавших системных служб:
+    fish
+
+    systemctl --failed
+
 5. Подключение Android-устройств (ADB)
 
-Проверка подключённого планшета/смартфона по USB (с включённой отладкой по USB):
+    Проверка подключённого планшета/смартфона по USB (с включённой отладкой по USB):
+    fish
 
-fish
-adb devices
-Перезагрузка устройства в режим загрузчика (Bootloader / Fastboot):
+    adb devices
 
-fish
-adb reboot bootloader
+    Перезагрузка устройства в режим загрузчика (Bootloader / Fastboot):
+    fish
+
+    adb reboot bootloader
+
 6. Накопитель NVMe SSD и файловая система Btrfs
 
-Проверка параметров монтирования разделов (по умолчанию relatime,compress=zstd:1):
+    Проверка параметров монтирования разделов (по умолчанию relatime,compress=zstd:1):
+    fish
 
-fish
-findmnt -t btrfs -o TARGET,OPTIONS
-Ручной запуск очистки блоков SSD (TRIM):
+    findmnt -t btrfs -o TARGET,OPTIONS
 
-fish
-sudo fstrim -av
-Проверка занимаемого места системными логами journald (лимит 150 МБ):
+    Ручной запуск очистки блоков SSD (TRIM):
+    fish
 
-fish
-journalctl --disk-usage
+    sudo fstrim -av
+
+    Проверка занимаемого места системными логами journald (лимит 150 МБ):
+    fish
+
+    journalctl --disk-usage
+
 7. Сеть и ядерные оптимизации
 
-Проверка сетевого планировщика CAKE и алгоритма BBR:
+    Проверка сетевого планировщика CAKE и алгоритма BBR:
+    fish
 
-fish
-sysctl net.core.default_qdisc net.ipv4.tcp_congestion_control
-Проверка работы драйвера синхронизации ntsync для Wine/Proton:
+    sysctl net.core.default_qdisc net.ipv4.tcp_congestion_control
 
-fish
-ls -la /dev/ntsync
-Проверка сжатой оперативной памяти ZRAM:
+    Проверка работы драйвера синхронизации ntsync для Wine/Proton:
+    fish
 
-fish
-zramctl
+    ls -la /dev/ntsync
+
+    Проверка сжатой оперативной памяти ZRAM:
+    fish
+
+    zramctl
+
 8. Работа с репозиторием GitHub (Slemen/Fedora)
 
-Быстрый запуск меню установки на чистой системе:
+    Быстрый запуск меню установки на чистой системе:
+    bash
 
-bash
-curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
-Отправка обновлений из локальной папки ~/Документы/Fedora на GitHub:
+    curl -fsSL https://raw.githubusercontent.com/Slemen/Fedora/refs/heads/main/install.sh -o /tmp/install.sh && bash /tmp/install.sh
 
-fish
-cd ~/Документы/Fedora
-git status
-git add .
-git commit -m "Update scripts to v61"
-git push origin main
+    Отправка обновлений из локальной папки ~/Документы/Fedora на GitHub:
+    fish
+
+    cd ~/Документы/Fedora
+    git status
+    git add .
+    git commit -m "Update scripts to v61"
+    git push origin main
