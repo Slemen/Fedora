@@ -549,8 +549,12 @@ fi
 if [[ ! -f /etc/snapper/configs/root ]]; then
     sudo snapper -c root create-config /
 fi
-sudo snapper -c root set-config SYNC_ACL=yes TIMELINE_CREATE="no" NUMBER_LIMIT="10" NUMBER_LIMIT_IMPORTANT="5"
 configure_snapper_allow_users "$TARGET_USER"
+# [FIX] проверяем, что пользователь реально попал в ALLOW_USERS
+if ! sudo snapper -c root get-config 2>/dev/null | grep -q "ALLOW_USERS.*\b${TARGET_USER}\b"; then
+    echo -e "${YELLOW}[!] ALLOW_USERS пуст — добавляем ${TARGET_USER} вручную.${NC}"
+    sudo snapper -c root set-config ALLOW_USERS="$TARGET_USER"
+fi
 sudo systemctl enable --now snapper-cleanup.timer
 sudo systemctl enable --now snapper-timeline.timer 2>/dev/null || true
 
