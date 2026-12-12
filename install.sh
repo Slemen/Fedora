@@ -91,7 +91,7 @@ get_power_info() {
     done
 
     if [[ $on_ac -eq 1 ]]; then
-        printf 'AC%s' "${bat_cap:+ (${bat_cap}%)}"
+        printf 'СЕТЬ%s' "${bat_cap:+ (${bat_cap}%)}
     elif [[ -n "$bat_cap" ]]; then
         printf 'BAT (%s%%)' "$bat_cap"
     else
