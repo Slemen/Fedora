@@ -507,6 +507,28 @@ p.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
 done
 
+# [FIX] Ограничиваем зеркала Fedora по региону, чтобы избежать Яндекс-зеркал
+STEP="ограничение зеркал Fedora по региону"
+echo -e "\n${YELLOW}[1.5/8] Ограничение зеркал Fedora по региону (country=eu)...${NC}"
+MIRROR_COUNTRY="eu"   # можно поменять на "global", если eu не даст результата
+
+# Используем dnf5 config-manager — создаёт override-файл, не трогая оригинальные .repo
+if sudo dnf5 config-manager setopt "fedora.metalink=https://mirrors.fedoraproject.org/metalink?repo=fedora-\$releasever&arch=\$basearch&country=${MIRROR_COUNTRY}" 2>/dev/null; then
+    echo -e "${CYAN}[i] metalink для fedora ограничен регионом: ${MIRROR_COUNTRY}${NC}"
+else
+    echo -e "${YELLOW}[!] Не удалось настроить metalink для fedora (возможно, репозиторий ещё не готов).${NC}"
+fi
+
+if sudo dnf5 config-manager setopt "updates.metalink=https://mirrors.fedoraproject.org/metalink?repo=updates-released-f\$releasever&arch=\$basearch&country=${MIRROR_COUNTRY}" 2>/dev/null; then
+    echo -e "${CYAN}[i] metalink для updates ограничен регионом: ${MIRROR_COUNTRY}${NC}"
+else
+    echo -e "${YELLOW}[!] Не удалось настроить metalink для updates.${NC}"
+fi
+
+# Сброс кэша, чтобы DNF перечитал metalink с новым регионом
+sudo dnf clean all >/dev/null 2>&1 || true
+echo -e "${CYAN}[i] Кэш DNF сброшен. При следующем dnf upgrade будут использоваться зеркала региона ${MIRROR_COUNTRY}.${NC}"
+
 STEP="подключение репозиториев RPM Fusion"
 echo -e "\n${YELLOW}[2/8] Подключение репозиториев RPM Fusion (Free и Nonfree)...${NC}"
 FEDORA_VER=$(rpm -E %fedora)
@@ -676,4 +698,5 @@ else
 fi
 echo -e "    • Репо и Snapper   : ${REPO_INF} | ${SNAP_INFO}"
 echo -e "    • Автоснимки DNF5  : /usr/local/bin/dnf-snapper-{pre,post} + snapper.actions"
+echo -e "    • Зеркала Fedora   : регион ${MIRROR_COUNTRY} (override через dnf5 config-manager)"
 prompt_reboot_timer
