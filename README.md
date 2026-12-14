@@ -347,7 +347,7 @@
   cd ~/Документы/Fedora
   git status
   git add .
-  git commit -m "Update scripts to v62"
+  git commit -m "Update scripts"
   git push origin main
   
   ```
