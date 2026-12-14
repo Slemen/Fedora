@@ -317,7 +317,7 @@ while true; do
     fi
 
     echo -e "${CYAN}======================================================================${NC}"
-    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v62)       ${NC}"
+    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51             ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
     echo -e "  Система  : Fedora ${fedora_rel} | Ядро: ${running_kver} | Питание: ${power_info}"
     if [[ "$running_kver" != "$latest_kver" ]]; then
