@@ -256,17 +256,19 @@ while true; do
 
     user_shell="$(getent passwd "$local_user" 2>/dev/null | cut -d: -f7 || true)"
     local_home="$(getent passwd "$local_user" 2>/dev/null | cut -d: -f6 || true)"
-    parent_comm="$(ps -o comm= -p "$PPID" 2>/dev/null | tr -d '[:space:]' || true)"
-    current_shell="${SHELL:-}"
-    s2_bins_ok=0
-    if [[ -x /usr/local/bin/nvgame ]] && command -v fish >/dev/null 2>&1 && command -v gamemoderun >/dev/null 2>&1; then
-        s2_bins_ok=1
+    s2_files_ok=0
+    if [[ -x /usr/local/bin/nvgame ]] && \
+       command -v fish >/dev/null 2>&1 && \
+       command -v gamemoderun >/dev/null 2>&1 && \
+       [[ -f "${local_home:-$HOME}/.config/fish/config.fish" ]] && \
+       [[ -f "${local_home:-$HOME}/.config/starship.toml" ]] && \
+       [[ -f "${local_home:-$HOME}/.local/share/konsole/Fish.profile" ]]; then
+        s2_files_ok=1
     fi
 
     S2="[ ]"
-    if [[ $s2_bins_ok -eq 1 ]]; then
-        if [[ "$user_shell" == "/usr/bin/fish" ]] && \
-           ( [[ "$current_shell" == "/usr/bin/fish" ]] || [[ "$parent_comm" == "fish" ]] || [[ -f "${local_home:-$HOME}/.local/share/konsole/Fish.profile" ]] ); then
+    if [[ $s2_files_ok -eq 1 ]]; then
+        if [[ "$user_shell" == "/usr/bin/fish" ]]; then
             S2="${GREEN}[✓]${NC}"
         else
             S2="${YELLOW}[↻]${NC}"
@@ -315,7 +317,7 @@ while true; do
     fi
 
     echo -e "${CYAN}======================================================================${NC}"
-    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v61)       ${NC}"
+    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51 (v62)       ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
     echo -e "  Система  : Fedora ${fedora_rel} | Ядро: ${running_kver} | Питание: ${power_info}"
     if [[ "$running_kver" != "$latest_kver" ]]; then

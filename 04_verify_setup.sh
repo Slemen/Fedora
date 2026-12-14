@@ -103,7 +103,8 @@ fi
 # 2. Btrfs Assistant, Snapper и автоснимки DNF5
 snapper_user_ok=0
 if [[ -f /etc/snapper/configs/root ]]; then
-    allow_users_val="$( { sudo snapper -c root get-config 2>/dev/null | awk -F'[|│]' '/ALLOW_USERS/{gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2; exit}' || sudo awk -F'"' '/^[[:space:]]*ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null; } || true)"
+    # Прямое чтение файла надёжнее и быстрее, чем парсинг вывода snapper get-config
+    allow_users_val="$(sudo awk -F'"' '/^[[:space:]]*ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || true)"
     for u in ${allow_users_val//,/ }; do
         if [[ "$u" == "$TARGET_USER" ]]; then
             snapper_user_ok=1
@@ -144,7 +145,7 @@ fi
 
 # 3. Графический стек (NVIDIA + intel-media-driver + Vulkan с учётом RTD3)
 nvidia_ok=0
-if lsmod | grep -qE "^nvidia(_drm|_modeset)? "; then
+if lsmod | awk '{print $1}' | grep -qE '^nvidia(_drm|_modeset)?$'; then
     nvidia_ok=1
 elif command -v nvidia-smi >/dev/null 2>&1; then
     if nvidia-smi -L >/dev/null 2>&1 || { sleep 1; nvidia-smi -L >/dev/null 2>&1; }; then
@@ -153,13 +154,14 @@ elif command -v nvidia-smi >/dev/null 2>&1; then
 fi
 
 if [[ "$nvidia_ok" -eq 1 ]] && \
+   rpm -q xorg-x11-drv-nvidia-libs.i686 >/dev/null 2>&1 && \
    rpm -q intel-media-driver >/dev/null 2>&1 && \
    rpm -q vulkan-loader >/dev/null 2>&1 && \
    rpm -q vulkan-tools >/dev/null 2>&1 && \
    rpm -q mesa-demos >/dev/null 2>&1; then
-    ok "3. Графический стек активен (NVIDIA + intel-media-driver + Vulkan + vulkan-tools + mesa-demos)"
+    ok "3. Графический стек активен (NVIDIA + 32-bit libs + intel-media-driver + Vulkan + vulkan-tools + mesa-demos)"
 else
-    fail "3. Драйвер NVIDIA не активен или отсутствуют intel-media-driver / vulkan-loader / vulkan-tools / mesa-demos" "3"
+    fail "3. Драйвер NVIDIA не активен или отсутствуют xorg-x11-drv-nvidia-libs.i686 / intel-media-driver / vulkan-loader / vulkan-tools / mesa-demos" "3"
 fi
 
 # 4. ZRAM
@@ -268,7 +270,7 @@ fi
 
 # 12. Блокировка iTCO_wdt
 if grep -q "blacklist iTCO_wdt" /etc/modprobe.d/watchdog.conf 2>/dev/null && \
-   grep -q "iTCO_wdt" /proc/cmdline 2>/dev/null && \
+   grep -qE '(^|[[:space:]])modprobe\.blacklist=[^[:space:]]*iTCO_wdt' /proc/cmdline 2>/dev/null && \
    ! lsmod | grep -q "^iTCO_wdt"; then
     ok "12. Аппаратный таймер iTCO_wdt заблокирован (modprobe + GRUB)"
 else
@@ -282,7 +284,7 @@ missing_13=()
 grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null || missing_13+=("DefaultProfile=Fish.profile в konsolerc")
 [[ -f "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme" ]] || missing_13+=("схема Newbl1nk.colorscheme")
 [[ -f "$FISH_PROFILE" ]] || missing_13+=("профиль Fish.profile")
-grep -q "Font=JetBrainsMono Nerd Font,10," "$FISH_PROFILE" 2>/dev/null || missing_13+=("шрифт 10pt в Fish.profile")
+grep -qE "^Font=JetBrainsMono Nerd Font,[0-9]+," "$FISH_PROFILE" 2>/dev/null || missing_13+=("шрифт JetBrainsMono Nerd Font в Fish.profile")
 grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_LIST" || missing_13+=("шрифт JetBrainsMono Nerd Font")
 command -v fish >/dev/null 2>&1 || missing_13+=("fish")
 command -v starship >/dev/null 2>&1 || missing_13+=("starship")
@@ -321,10 +323,12 @@ CURRENT_TZ="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
 if [[ "$CURRENT_TZ" == "Europe/Kyiv" ]] && \
    grep -qiE '^LANG="?ru_RU\.utf-?8"?$' /etc/locale.conf 2>/dev/null && \
    grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' /etc/locale.conf 2>/dev/null && \
-   ! grep -q "^LC_TIME=" /etc/locale.conf 2>/dev/null && \
+   ( ! grep -q "^LC_TIME=" /etc/locale.conf 2>/dev/null || \
+     grep -qiE '^LC_TIME="?ru_RU\.utf-?8"?$' /etc/locale.conf 2>/dev/null ) && \
    grep -qiE '^LANG="?ru_RU\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
    grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
-   ! grep -q "^LC_TIME=" "$USER_HOME/.config/plasma-localerc" 2>/dev/null; then
+   ( ! grep -q "^LC_TIME=" "$USER_HOME/.config/plasma-localerc" 2>/dev/null || \
+     grep -qiE '^LC_TIME="?ru_RU\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null ); then
     ok "16. Локаль (ru_RU интерфейс и время, uk_UA форматы) и часовой пояс Europe/Kyiv настроены"
 else
     fail "16. Проверьте часовой пояс (Europe/Kyiv), /etc/locale.conf и ~/.config/plasma-localerc" "16"

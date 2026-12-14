@@ -270,7 +270,8 @@ if [[ -n "$LINUWU_PROBE_SRC" ]]; then
     if ( cd "$PROBE_DIR" && make KVER="$RUNNING_KERNEL" KERNELRELEASE="$RUNNING_KERNEL" clean all ) >"$PROBE_LOG" 2>&1; then
         echo -e "${GREEN}Пробная сборка linuwu_sense прошла без правок исходников.${NC}"
     elif grep -rqE '\bstrncpy\(' "$LINUWU_PROBE_SRC" --include='*.c' --include='*.h' 2>/dev/null && \
-         grep -q "strscpy(" "/lib/modules/${RUNNING_KERNEL}/build/include/linux/string.h" 2>/dev/null; then
+         grep -qE '\bstrscpy\(' "/lib/modules/${RUNNING_KERNEL}/build/include/linux/string.h" \
+             "/lib/modules/${RUNNING_KERNEL}/build/include/linux/fortify-string.h" 2>/dev/null; then
         echo -e "${YELLOW}[!] Пробная сборка не удалась — применяем патч strncpy -> strscpy. Изменяемые места:${NC}"
         grep -rnE '\bstrncpy\(' "$LINUWU_PROBE_SRC" --include='*.c' --include='*.h' 2>/dev/null || true
         find "$WORK_DAMX" -path "*/linuwu*" \( -name "*.c" -o -name "*.h" \) -exec sed -i -E 's/\bstrncpy\(/strscpy(/g' {} +

@@ -67,13 +67,30 @@ run_as_user() {
     fi
 }
 
+# Проверка наличия подключённых RPM Fusion.
+# По умолчанию проверяет только ВКЛЮЧЁННЫЕ репозитории (--enabled),
+# чтобы не считать «подключённым» отключённый репозиторий.
+# Передайте "all" первым аргументом, если нужно учитывать и отключённые.
 has_rpmfusion_repo() {
+    local mode="${1:-enabled}"
     local repo_file
-    for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
-        [[ -f "$repo_file" ]] && return 0
-    done
 
-    dnf repolist --all 2>/dev/null | grep -qiE 'rpmfusion-(free|nonfree)'
+    if [[ "$mode" == "all" ]]; then
+        for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
+            [[ -f "$repo_file" ]] && return 0
+        done
+        dnf repolist --all 2>/dev/null | grep -qiE 'rpmfusion-(free|nonfree)'
+    else
+        if dnf repolist --enabled 2>/dev/null | grep -qiE 'rpmfusion-(free|nonfree)'; then
+            return 0
+        fi
+        for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
+            if [[ -f "$repo_file" ]] && grep -qE '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*1([[:space:]]|$)' "$repo_file" 2>/dev/null; then
+                return 0
+            fi
+        done
+        return 1
+    fi
 }
 
 repeat_char() {
@@ -320,7 +337,7 @@ cfg_path.write_text(text, encoding="utf-8")
 PY
 }
 
-# [FIX] настройка автоснимков DNF5 через отдельные скрипты (однострочный snapper.actions в DNF5 не работает)
+# настройка автоснимков DNF5 через отдельные скрипты
 configure_snapper_dnf_hook() {
     sudo tee /usr/local/bin/dnf-snapper-pre >/dev/null <<'EOF'
 #!/bin/bash
@@ -378,7 +395,6 @@ if [[ -z "$USER_HOME" || ! -d "$USER_HOME" ]]; then
 fi
 
 FED_REL="$(rpm -E %fedora 2>/dev/null || echo 43)"
-# [FIX] ping может отсутствовать — проверяем его наличие, чтобы не давать ложную ошибку
 net_ok=0
 if curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${FED_REL}&arch=x86_64" >/dev/null 2>&1; then
     net_ok=1
@@ -387,6 +403,12 @@ elif command -v ping >/dev/null 2>&1 && ping -c 1 -W 3 fedoraproject.org >/dev/n
 fi
 if [[ $net_ok -eq 0 ]]; then
     echo -e "${RED}Ошибка: нет подключения к интернету (не удалось достучаться до fedoraproject.org). Проверьте сеть и повторите.${NC}" >&2
+    exit 1
+fi
+
+free_mb=$(df -BM / | awk 'NR==2{gsub("M","",$4); print $4}')
+if [[ "${free_mb:-0}" -lt 3072 ]]; then
+    echo -e "${RED}Ошибка: на корневом разделе / свободно менее 3 ГБ (${free_mb:-0} МБ). Освободите место перед установкой.${NC}" >&2
     exit 1
 fi
 
@@ -507,12 +529,10 @@ p.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
 done
 
-# [FIX] Ограничиваем зеркала Fedora по региону, чтобы избежать Яндекс-зеркал
 STEP="ограничение зеркал Fedora по региону"
 echo -e "\n${YELLOW}[1.5/8] Ограничение зеркал Fedora по региону (country=eu)...${NC}"
-MIRROR_COUNTRY="eu"   # можно поменять на "global", если eu не даст результата
+MIRROR_COUNTRY="eu"
 
-# Используем dnf5 config-manager — создаёт override-файл, не трогая оригинальные .repo
 if sudo dnf5 config-manager setopt "fedora.metalink=https://mirrors.fedoraproject.org/metalink?repo=fedora-\$releasever&arch=\$basearch&country=${MIRROR_COUNTRY}" 2>/dev/null; then
     echo -e "${CYAN}[i] metalink для fedora ограничен регионом: ${MIRROR_COUNTRY}${NC}"
 else
@@ -525,7 +545,6 @@ else
     echo -e "${YELLOW}[!] Не удалось настроить metalink для updates.${NC}"
 fi
 
-# Сброс кэша, чтобы DNF перечитал metalink с новым регионом
 sudo dnf clean all >/dev/null 2>&1 || true
 echo -e "${CYAN}[i] Кэш DNF сброшен. При следующем dnf upgrade будут использоваться зеркала региона ${MIRROR_COUNTRY}.${NC}"
 
@@ -555,7 +574,6 @@ echo -e "\n${YELLOW}[3/8] Настройка локали/часового по�
 configure_locale_and_timezone
 run_inhibited sudo dnf upgrade -y --refresh
 sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions git
-# [FIX] проверяем, что пакет libdnf5-plugin-actions реально установился — иначе .actions будет проигнорирован
 if ! rpm -q libdnf5-plugin-actions >/dev/null 2>&1; then
     echo -e "${YELLOW}[!] libdnf5-plugin-actions не установлен — автоснимки DNF5 не будут работать. Проверьте репозитории.${NC}"
 fi
@@ -572,7 +590,6 @@ if [[ ! -f /etc/snapper/configs/root ]]; then
     sudo snapper -c root create-config /
 fi
 configure_snapper_allow_users "$TARGET_USER"
-# [FIX] проверяем, что пользователь реально попал в ALLOW_USERS
 if ! sudo snapper -c root get-config 2>/dev/null | grep -q "ALLOW_USERS.*\b${TARGET_USER}\b"; then
     echo -e "${YELLOW}[!] ALLOW_USERS пуст — добавляем ${TARGET_USER} вручную.${NC}"
     sudo snapper -c root set-config ALLOW_USERS="$TARGET_USER"
@@ -580,7 +597,6 @@ fi
 sudo systemctl enable --now snapper-cleanup.timer
 sudo systemctl enable --now snapper-timeline.timer 2>/dev/null || true
 
-# [FIX] правильный хук DNF5 через отдельные скрипты
 configure_snapper_dnf_hook
 
 if [[ -x /usr/local/bin/dnf-snapper-pre && -x /usr/local/bin/dnf-snapper-post && -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]]; then
@@ -593,7 +609,10 @@ echo -e "${GREEN}✔ Обновление системы, локаль и Snappe
 STEP="установка графического стека NVIDIA, Vulkan и Intel Media Driver"
 STEP_TS=$SECONDS
 echo -e "\n${YELLOW}[4/8] Установка драйвера NVIDIA, CUDA, Vulkan и intel-media-driver...${NC}"
-run_inhibited sudo dnf install -y kernel-devel akmod-nvidia xorg-x11-drv-nvidia-cuda vulkan-tools mesa-demos intel-media-driver
+run_inhibited sudo dnf install -y \
+    kernel-devel akmod-nvidia xorg-x11-drv-nvidia-cuda xorg-x11-drv-nvidia-libs.i686 \
+    vulkan-loader vulkan-loader.i686 mesa-vulkan-drivers.i686 vulkan-tools mesa-demos intel-media-driver
+sudo dnf mark user akmod-nvidia
 if dnf info intel-vpl-gpu-rt >/dev/null 2>&1; then
     sudo dnf install -y intel-vpl-gpu-rt || true
 fi
@@ -636,7 +655,6 @@ net.ipv4.tcp_congestion_control = bbr
 EOF
 sudo sysctl --system
 
-# Отключение энергосбережения Wi-Fi для стабильного пинга
 sudo mkdir -p /etc/NetworkManager/conf.d
 sudo tee /etc/NetworkManager/conf.d/wifi-powersave-off.conf > /dev/null << 'EOF'
 [connection]
@@ -671,6 +689,7 @@ install iTCO_vendor_support /bin/true
 EOF
 sudo modprobe -r iTCO_wdt iTCO_vendor_support 2>/dev/null || true
 
+sudo grubby --update-kernel=ALL --remove-args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
 sudo grubby --update-kernel=ALL --args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
 
 FINISHED=1

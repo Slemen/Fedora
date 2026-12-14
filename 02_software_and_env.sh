@@ -156,7 +156,9 @@ echo -e "${CYAN}================================================================
 STEP="установка мультимедиа-кодеков и драйвера VA-API"
 STEP_TS=$SECONDS
 echo -e "\n${YELLOW}[1/5] Установка полных кодеков FFmpeg, GStreamer и libva-nvidia-driver...${NC}"
-if rpm -q ffmpeg-free >/dev/null 2>&1; then
+if rpm -q ffmpeg >/dev/null 2>&1; then
+    echo -e "${CYAN}[i] Полный ffmpeg уже установлен.${NC}"
+elif rpm -q ffmpeg-free >/dev/null 2>&1; then
     # [FIX] allow_vendor_change=1 — иначе в Fedora 45 DNF5 откажется менять вендора
     sudo dnf swap -y --setopt=allow_vendor_change=1 ffmpeg-free ffmpeg --allowerasing
 else
@@ -185,6 +187,32 @@ if getent group gamemode >/dev/null 2>&1; then
     sudo usermod -aG gamemode "$TARGET_USER"
 else
     echo -e "${YELLOW}[!] Группа gamemode не найдена (пакет gamemode не установлен?) — пропускаем добавление пользователя.${NC}"
+fi
+
+STEAM_DESKTOP="$USER_HOME/.local/share/applications/steam.desktop"
+if [[ ! -f "$STEAM_DESKTOP" ]]; then
+    run_as_user mkdir -p "$USER_HOME/.local/share/applications"
+    run_as_user tee "$STEAM_DESKTOP" > /dev/null << 'EOF'
+[Desktop Entry]
+Name=Steam
+Comment=Application for managing and playing games on Steam
+Exec=/usr/bin/steam %U
+Icon=steam
+Terminal=false
+Type=Application
+Categories=Network;FileTransfer;Game;
+MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
+PrefersNonDefaultGPU=false
+EOF
+    target_uid="$(id -u "$TARGET_USER" 2>/dev/null || true)"
+    if [[ -n "$target_uid" && -S "/run/user/${target_uid}/bus" ]]; then
+        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" \
+            kbuildsycoca6 >/dev/null 2>&1 || true
+    else
+        run_as_user kbuildsycoca6 >/dev/null 2>&1 || true
+    fi
+    echo -e "${CYAN}[i] Создан пользовательский ярлык Steam (без PrefersNonDefaultGPU=true).${NC}"
 fi
 
 DOCS_BASE="$USER_HOME/Документы"
@@ -285,6 +313,7 @@ export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
 export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/nvidia/GLCache"
 export DXVK_STATE_CACHE=1
 export DXVK_STATE_CACHE_PATH="$HOME/.cache/dxvk"
+export PROTON_ENABLE_NVAPI=1
 
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" "$DXVK_STATE_CACHE_PATH" 2>/dev/null || true
 
