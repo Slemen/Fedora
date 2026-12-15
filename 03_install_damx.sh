@@ -244,7 +244,7 @@ fi
 
 find_linuwu_dir() {
     local src_file d
-    src_file="$(find "$WORK_DAMX" -name "linuwu*sense.c" | head -n 1 || true)"
+    src_file="$(find "$WORK_DAMX" -iname "linuwu*sense.c" | head -n 1 || true)"
     [[ -n "$src_file" ]] || return 1
     d="$(dirname "$src_file")"
     while [[ "$d" != "/" ]]; do
@@ -278,7 +278,7 @@ if [[ -n "$LINUWU_PROBE_SRC" ]]; then
              "/lib/modules/${RUNNING_KERNEL}/build/include/linux/fortify-string.h" 2>/dev/null; then
         echo -e "${YELLOW}[!] Пробная сборка не удалась — применяем патч strncpy -> strscpy. Изменяемые места:${NC}"
         grep -rnE '\bstrncpy\(' "$LINUWU_PROBE_SRC" --include='*.c' --include='*.h' 2>/dev/null || true
-        find "$WORK_DAMX" -path "*/linuwu*" \( -name "*.c" -o -name "*.h" \) -exec sed -i -E 's/\bstrncpy\(/strscpy(/g' {} +
+        find "$LINUWU_PROBE_SRC" \( -name "*.c" -o -name "*.h" \) -exec sed -i -E 's/\bstrncpy\(/strscpy(/g' {} +
     else
         echo -e "${YELLOW}[!] Пробная сборка linuwu_sense не удалась, и причина не в strncpy. Хвост лога:${NC}"
         tail -n 15 "$PROBE_LOG" 2>/dev/null || true
@@ -323,12 +323,11 @@ set -euo pipefail
 
 KVER="$(uname -r)"
 SRC_DIR="/usr/src/linuwu-sense"
-MOD_DIR="/lib/modules/${KVER}/extra"
 
 [[ -d "$SRC_DIR" && -f "$SRC_DIR/Makefile" ]] || exit 0
 [[ -d "/lib/modules/${KVER}/build" ]] || exit 0
 
-if ! ls "${MOD_DIR}"/linuwu_sense.ko* >/dev/null 2>&1; then
+if ! modinfo -k "$KVER" -n linuwu_sense >/dev/null 2>&1; then
     make -C "$SRC_DIR" KVER="$KVER" KERNELRELEASE="$KVER" clean all
     make -C "$SRC_DIR" KVER="$KVER" KERNELRELEASE="$KVER" install
     depmod -a "$KVER"
@@ -430,9 +429,13 @@ prompt_reboot_timer() {
 FINISHED=1
 TOTAL_TIME="$(format_duration $(( SECONDS - START_TS )))"
 SENSE_STATE="не загружен (активируется после перезагрузки)"
-lsmod | grep "^linuwu_sense" >/dev/null && SENSE_STATE="загружен в ядро"
+if lsmod | grep -q "^linuwu_sense[[:space:]]"; then
+    SENSE_STATE="загружен в ядро"
+fi
 REBUILD_STATE="отключён"
-systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null && REBUILD_STATE="включён"
+if systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null; then
+    REBUILD_STATE="включён"
+fi
 echo -e "\n${GREEN}======================================================================${NC}"
 echo -e "${GREEN}  DIV ACER MANAGER MAX (DAMX) УСПЕШНО УСТАНОВЛЕН!                     ${NC}"
 echo -e "${CYAN}  Подсказка: клавишу Nitro для запуска команды DAMX назначьте сами в  ${NC}"

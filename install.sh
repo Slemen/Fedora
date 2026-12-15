@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ==============================================================================
+# ======================================================================================
 # ИНТЕРАКТИВНОЕ МЕНЮ УСТАНОВКИ И НАСТРОЙКИ FEDORA KDE (ACER NITRO V15-51)
 # ВНИМАНИЕ: Скрипт создан автором под собственные нужды и конкретное железо
 # (Acer Nitro V15-51). Автор не несёт ответственности за последствия его использования.
-# ==============================================================================
+# ======================================================================================
 
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -95,10 +95,30 @@ get_power_info() {
     if [[ $on_ac -eq 1 ]]; then
         printf 'СЕТЬ%s' "${bat_cap:+ (${bat_cap}%)}"
     elif [[ -n "$bat_cap" ]]; then
-        printf 'БАТ (%s%%)' "$bat_cap"
+        printf 'АКБ (%s%%)' "$bat_cap"
     else
         printf 'н/д'
     fi
+}
+
+get_snapper_info() {
+    if [[ ! -f /etc/snapper/configs/root ]]; then
+        printf 'нет'
+        return 0
+    fi
+    if sudo -n true >/dev/null 2>&1; then
+        local last_line
+        last_line="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {line=$0} END{print line}' || true)"
+        if [[ -n "$last_line" ]]; then
+            local num
+            num="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' <<< "$last_line")"
+            printf '#%s' "$num"
+            return 0
+        fi
+        printf 'нет'
+        return 0
+    fi
+    printf 'активен'
 }
 
 graceful_reboot() {
@@ -121,7 +141,6 @@ graceful_reboot() {
     systemctl reboot 2>/dev/null || sudo reboot
 }
 
-# Ctrl+C во время отсчёта отменяет перезагрузку и возвращает в меню, а не убивает install.sh
 reboot_with_countdown() {
     local total=6
     local bar_width=20
@@ -149,7 +168,6 @@ reboot_with_countdown() {
         fi
 
         printf "\r${CYAN}[%s] Перезагрузка через %2d сек...${NC}" "$bar" "$remaining"
-        # sleep в фоне + wait, чтобы SIGINT прерывал ожидание, а не убивал скрипт
         sleep 1 &
         wait $! 2>/dev/null || true
         remaining=$(( remaining - 1 ))
@@ -185,26 +203,8 @@ wait_for_menu_return() {
     while is_shutting_down; do
         sleep 2
     done
+    echo ""
     read -rp "Нажмите Enter для возврата в меню..." </dev/tty
-}
-
-get_snapper_info() {
-    if [[ ! -f /etc/snapper/configs/root ]]; then
-        printf 'не настроен'
-        return 0
-    fi
-    if sudo -n true >/dev/null 2>&1; then
-        local last_line
-        last_line="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {line=$0} END{print line}' || true)"
-        if [[ -n "$last_line" ]]; then
-            local num date_str
-            num="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' <<< "$last_line")"
-            date_str="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $4); print $4}' <<< "$last_line")"
-            printf '#%s (%s)' "$num" "${date_str:-без даты}"
-            return 0
-        fi
-    fi
-    printf 'требует sudo'
 }
 
 while true; do
@@ -216,7 +216,6 @@ while true; do
     fedora_rel="$(rpm -E %fedora 2>/dev/null || echo '?')"
     free_root="$(df -P -h / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
     free_root="${free_root:-н/д}"
-    up_str="$(uptime -p 2>/dev/null | sed -e 's/^up //' -e 's/ years\?/ г/' -e 's/ months\?/ мес/' -e 's/ weeks\?/ нед/' -e 's/ days\?/ дн/' -e 's/ hours\?/ ч/' -e 's/ minutes\?/ мин/' -e 's/,//g' || true)"
     snap_info="$(get_snapper_info)"
     power_info="$(get_power_info)"
     nv_ver="$(rpm -q --queryformat '%{VERSION}' akmod-nvidia 2>/dev/null || true)"
@@ -239,22 +238,18 @@ while true; do
     fi
 
     S1="[ ]"
-    gpu_status="NVIDIA: не настроен"
+    gpu_status="${RED}NVIDIA (нет)${NC}"
     if [[ $akmod_installed -eq 1 && $s1_files_ok -eq 1 ]]; then
         if [[ $nvidia_loaded -eq 1 && "$running_kver" == "$latest_kver" ]]; then
             S1="${GREEN}[✓]${NC}"
-            gpu_status="NVIDIA${nv_ver:+ $nv_ver}: активен"
+            gpu_status="${GREEN}RTX 3050 (активна)${NC}"
         else
             S1="${YELLOW}[↻]${NC}"
-            if [[ "$running_kver" != "$latest_kver" ]]; then
-                gpu_status="NVIDIA: ждёт ребут (ядро ${latest_kver})"
-            else
-                gpu_status="NVIDIA${nv_ver:+ $nv_ver}: ждёт ребут (модуль не загружен)"
-            fi
+            gpu_status="${YELLOW}RTX 3050 (ждёт ребут)${NC}"
         fi
     elif [[ $akmod_installed -eq 1 || $s1_files_ok -eq 1 ]]; then
         S1="${YELLOW}[↻]${NC}"
-        gpu_status="NVIDIA: настроен частично (повторите Этап 1)"
+        gpu_status="${YELLOW}NVIDIA (частично)${NC}"
     fi
 
     user_shell="$(getent passwd "$local_user" 2>/dev/null | cut -d: -f7 || true)"
@@ -288,21 +283,20 @@ while true; do
     [[ -d /usr/src/linuwu-sense ]] && linuwu_src_ok=1
 
     S3="[ ]"
-    sense_status="DAMX (кулеры/батарея): не установлен"
+    sense_status="${RED}DAMX (нет)${NC}"
     if [[ $damx_installed -eq 1 && $linuwu_loaded -eq 1 ]]; then
         S3="${GREEN}[✓]${NC}"
-        sense_status="DAMX (кулеры/батарея): активен"
+        sense_status="${GREEN}DAMX (активен)${NC}"
     elif [[ $damx_installed -eq 1 && $linuwu_src_ok -eq 1 ]]; then
         S3="${YELLOW}[↻]${NC}"
-        sense_status="DAMX: ждёт ребут (модуль ядра не загружен)"
+        sense_status="${YELLOW}DAMX (ждёт ребут)${NC}"
     elif [[ $damx_installed -eq 1 || $linuwu_src_ok -eq 1 ]]; then
         S3="${YELLOW}[↻]${NC}"
-        sense_status="DAMX: установлен частично (повторите Этап 3)"
+        sense_status="${YELLOW}DAMX (частично)${NC}"
     fi
 
-    S4="   "
+    S4="[ ]"
     verify_note=""
-    # статус-файл теперь в ~/.cache — там, куда пишет 04_verify_setup.sh
     STATUS_FILE="${local_home:-${HOME:-}}/.cache/fedora_verify_last.status"
     if [[ -f "$STATUS_FILE" ]]; then
         v_raw="$(head -n 1 "$STATUS_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
@@ -314,7 +308,7 @@ while true; do
             v_total="${BASH_REMATCH[2]}"
             if [[ -n "$v_kver" && "$v_kver" != "$running_kver" ]]; then
                 S4="${YELLOW}[!]${NC}"
-                verify_note=" ${YELLOW}(${v_score}, другое ядро — перепроверьте)${NC}"
+                verify_note=" ${YELLOW}(${v_score}, другое ядро)${NC}"
             elif [[ "$v_total" -gt 0 && "$v_pass" -eq "$v_total" ]]; then
                 S4="${GREEN}[✓]${NC}"
                 verify_note=" ${GREEN}(${v_score} OK)${NC}"
@@ -325,26 +319,30 @@ while true; do
         fi
     fi
 
-    echo -e "${CYAN}======================================================================${NC}"
-    echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51             ${NC}"
-    echo -e "${CYAN}======================================================================${NC}"
-    echo -e "  Система       : Fedora ${fedora_rel} | Ядро: ${running_kver} | Питание: ${power_info}"
-    if [[ "$running_kver" != "$latest_kver" ]]; then
-        echo -e "  ${RED}[!] Загружено ядро ${running_kver}, установлено ${latest_kver} — требуется перезагрузка.${NC}"
+    kver_clean="${running_kver%.x86_64}"
+    if [[ "$running_kver" == "$latest_kver" ]]; then
+        kernel_info="Ядро ${kver_clean} ${GREEN}(OK)${NC}"
+    else
+        kernel_info="Ядро ${kver_clean} ${RED}[!] ждёт ребут${NC}"
     fi
-    echo -e "  Диск и снимок : Свободно на /: ${free_root}${up_str:+ | Время работы: $up_str} | Снимок: ${snap_info}"
-    echo -e "  Состояние     : ${gpu_status} | ${sense_status}"
-    echo -e "${CYAN}----------------------------------------------------------------------${NC}"
-    echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Btrfs Assistant, NVIDIA, sysctl, Wi-Fi"
-    echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал"
-    echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Установка Div Acer Manager Max (DAMX — кулеры и батарея)"
-    echo -e "  ${GREEN}4)${NC} ${S4} Этап 4: Диагностика и проверка системы (16 пунктов)${verify_note}"
-    echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук (если отменили автотаймер)"
+
+    echo -e "${CYAN}==========================================================================${NC}"
+    echo -e "  ${GREEN}ACER NITRO V15-51${NC}  •  ${CYAN}FEDORA ${fedora_rel} KDE${NC}"
+    echo -e "${CYAN}==========================================================================${NC}"
+    echo -e "  Система : ${kernel_info} • Диск: ${free_root} • Питание: ${power_info}"
+    echo -e "  Железо  : ${gpu_status} • ${sense_status} • Снимок: ${snap_info}"
+    echo -e "${CYAN}--------------------------------------------------------------------------${NC}"
+    echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: Базовая система, Snapper, NVIDIA, Wi-Fi"
+    echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, MangoHud, nvgame"
+    echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Div Acer Manager Max (DAMX — кулеры и батарея)"
+    echo -e "  ${GREEN}4)${NC} ${S4} Этап 4: Диагностика системы (16 пунктов)${verify_note}"
+    echo -e ""
+    echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук"
     echo -e "  ${RED}0)${NC}     Выход"
-    echo -e "${CYAN}----------------------------------------------------------------------${NC}"
-    echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[!]${NC} замечания (проверьте Этап 4)   ${YELLOW}[↻]${NC} нужен ребут/перевход   [ ] не выполнено"
-    echo -e "${CYAN}======================================================================${NC}"
-    read -rp "Выберите пункт [0-5]: " choice </dev/tty || { echo ""; exit 0; }
+    echo -e "${CYAN}--------------------------------------------------------------------------${NC}"
+    echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[!]${NC} замечания   ${YELLOW}[↻]${NC} нужен ребут"
+    echo -e "${CYAN}==========================================================================${NC}"
+    read -rp "  Выберите пункт [0-5]: " choice </dev/tty || { echo ""; exit 0; }
     choice="${choice//[[:space:]]/}"
 
     case "$choice" in

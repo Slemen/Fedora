@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ==============================================================================
-# ЭТАП 2: МУЛЬТИМЕДИА, STEAM, GAMEMODE, NVGAME, УТИЛИТЫ И ТЕРМИНАЛ
+# ЭТАП 2: МУЛЬТИМЕДИА, STEAM, GAMEMODE, MANGOHUD, NVGAME, УТИЛИТЫ И ТЕРМИНАЛ
 # ВНИМАНИЕ: Скрипт создан автором под собственные нужды и конкретное железо
 # (Acer Nitro V15-51). Автор не несёт ответственности за последствия его использования.
 # ==============================================================================
@@ -171,17 +171,19 @@ elif rpm -q ffmpeg-free >/dev/null 2>&1; then
 else
     sudo dnf install -y ffmpeg
 fi
-sudo dnf install -y gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav libfreeaptx libldac fdk-aac
+sudo dnf install -y --setopt=allow_vendor_change=1 gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav libfreeaptx libldac fdk-aac
 sudo dnf install -y libva-nvidia-driver 2>/dev/null || \
     sudo dnf install -y nvidia-vaapi-driver 2>/dev/null || \
     echo -e "${YELLOW}[!] VA-API драйвер NVIDIA не найден в репозиториях, пропускаем.${NC}"
 echo -e "${GREEN}✔ Кодеки FFmpeg, GStreamer и VA-API установлены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
-STEP="установка Steam, GameMode, утилит и словаря"
+STEP="установка Steam, GameMode, MangoHud, утилит и словаря"
 STEP_TS=$SECONDS
-echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, Fish, Kate, ADB и Hunspell-RU...${NC}"
-sudo dnf install -y steam gamemode fish kate android-tools hunspell-ru unzip
-sudo dnf install -y gamemode.i686 2>/dev/null || echo -e "${CYAN}[i] gamemode.i686 недоступен в репозиториях — 32-битная поддержка GameMode не критична для большинства игр.${NC}"
+echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, MangoHud, Fish, Kate, ADB и Hunspell-RU...${NC}"
+sudo dnf install -y steam gamemode mangohud fish kate android-tools hunspell-ru unzip
+for pkg32 in gamemode.i686 mangohud.i686; do
+    sudo dnf install -y "$pkg32" 2>/dev/null || echo -e "${CYAN}[i] ${pkg32} недоступен в репозиториях — 32-битная поддержка ${pkg32%.i686} не критична для большинства игр.${NC}"
+done
 if ! sudo dnf install -y nano-default-editor 2>/dev/null; then
     if sudo dnf install -y nano 2>/dev/null; then
         echo -e "${CYAN}[i] nano-default-editor не установлен (возможен конфликт с другим редактором), но nano доступен.${NC}"
@@ -229,11 +231,11 @@ if [[ ! -d "$REPO_TARGET" && ! -d "$USER_HOME/Fedora" ]]; then
     run_as_user mkdir -p "$DOCS_BASE"
     run_as_user env GIT_TERMINAL_PROMPT=0 timeout 30 git clone https://github.com/Slemen/Fedora.git "$REPO_TARGET" >/dev/null 2>&1 || true
 fi
-echo -e "${GREEN}✔ Steam, GameMode и утилиты установлены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
+echo -e "${GREEN}✔ Steam, GameMode, MangoHud и утилиты установлены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
-STEP="настройка звука PipeWire и враппера nvgame"
-echo -e "\n${YELLOW}[3/5] Настройка PipeWire, исключения Steam в Baloo и nvgame...${NC}"
-run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache" "$USER_HOME/.cache/dxvk"
+STEP="настройка звука PipeWire, MangoHud и враппера nvgame"
+echo -e "\n${YELLOW}[3/5] Настройка PipeWire, исключения Steam в Baloo, MangoHud и nvgame...${NC}"
+run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.config/MangoHud" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache" "$USER_HOME/.cache/dxvk"
 
 if command -v flatpak >/dev/null 2>&1; then
     sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
@@ -280,7 +282,18 @@ for line in lines:
         out.append(line)
 
 if not replaced:
-    out.append(default_line)
+    inserted = False
+    new_out = []
+    for line in out:
+        new_out.append(line)
+        if not inserted and line.strip() == "[General]":
+            new_out.append(default_line)
+            inserted = True
+    if not inserted:
+        if new_out and new_out[-1] != "":
+            new_out.append("")
+        new_out.extend(["[General]", default_line])
+    out = new_out
 
 p.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
@@ -294,10 +307,43 @@ PY
     fi
 fi
 
+backup_user_file "$USER_HOME/.config/MangoHud/MangoHud.conf"
+run_as_user tee "$USER_HOME/.config/MangoHud/MangoHud.conf" > /dev/null << 'EOF'
+# Скрыть оверлей при запуске игры (экран чистый; показать/скрыть — Правый Shift + F12).
+# Закомментируйте строку ниже (#no_display), если хотите видеть HUD сразу при запуске.
+no_display
+toggle_hud=Shift_R+F12
+
+# Позиция и внешний вид
+position=top-left
+font_size=20
+background_alpha=0.4
+round_corners=6
+
+# Основные метрики: FPS, время кадра, GPU/CPU, память
+fps
+frametime
+frame_timing=1
+gpu_stats
+gpu_temp
+gpu_core_clock
+gpu_power
+cpu_stats
+cpu_temp
+vram
+ram
+
+# Драйвер, Wine/Proton и статус GameMode (GAMEMODE ON/OFF)
+vulkan_driver
+wine
+gamemode
+EOF
+
 sudo tee /usr/local/bin/nvgame > /dev/null << 'EOF'
 #!/usr/bin/env bash
 if [[ $# -eq 0 ]]; then
     echo "Использование в Steam: nvgame %command%" >&2
+    echo "Без MangoHud (на крайний случай): NVGAME_NO_HUD=1 nvgame %command%" >&2
     exit 1
 fi
 
@@ -308,8 +354,8 @@ fi
 
 export __NV_PRIME_RENDER_OFFLOAD=1
 export __GLX_VENDOR_LIBRARY_NAME=nvidia
-# __VK_LAYER_NV_optimus — для старых драйверов NVIDIA (до ~450); на новых игнорируется,
-# оставлено для совместимости и безвредно.
+# __VK_LAYER_NV_optimus=NVIDIA_only скрывает встроенную iGPU от Vulkan-приложений,
+# чтобы игры гарантированно использовали только дискретную NVIDIA.
 export __VK_LAYER_NV_optimus=NVIDIA_only
 
 # Расширенный кэш шейдеров NVIDIA и DXVK на NVMe без автоочистки.
@@ -320,17 +366,26 @@ export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
 export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/nvidia/GLCache"
 export DXVK_STATE_CACHE=1
 export DXVK_STATE_CACHE_PATH="$HOME/.cache/dxvk"
+# DXVK_ENABLE_NVAPI — актуальный флаг (Proton 9+ / Wine); PROTON_ENABLE_NVAPI — для Proton 8.
+export DXVK_ENABLE_NVAPI=1
 export PROTON_ENABLE_NVAPI=1
 
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" "$DXVK_STATE_CACHE_PATH" 2>/dev/null || true
 
-if command -v gamemoderun >/dev/null 2>&1; then
+if [[ "${NVGAME_NO_HUD:-0}" != "1" ]] && command -v mangohud >/dev/null 2>&1; then
+    if command -v gamemoderun >/dev/null 2>&1; then
+        exec mangohud gamemoderun "$@"
+    else
+        exec mangohud "$@"
+    fi
+elif command -v gamemoderun >/dev/null 2>&1; then
     exec gamemoderun "$@"
 else
     exec "$@"
 fi
 EOF
-sudo chmod +x /usr/local/bin/nvgame
+sudo chmod 0755 /usr/local/bin/nvgame
+command -v restorecon >/dev/null 2>&1 && sudo restorecon -F /usr/local/bin/nvgame || true
 
 STEP="установка Starship, шрифта JetBrainsMono Nerd Font и настройка Fish / Konsole / Nano"
 STEP_TS=$SECONDS
@@ -643,6 +698,6 @@ echo -e "${GREEN}  ЭТАП 2 ЗАВЕРШЁН! Перед запуском Эт
 echo -e "${GREEN}======================================================================${NC}"
 echo -e "${CYAN}  Сводка Этапа 2:${NC}"
 echo -e "    • Время выполнения : ${TOTAL_TIME}"
-echo -e "    • Мультимедиа/игры : ffmpeg ${FFMPEG_VER} | враппер /usr/local/bin/nvgame"
+echo -e "    • Мультимедиа/игры : ffmpeg ${FFMPEG_VER} | враппер /usr/local/bin/nvgame (MangoHud + GameMode)"
 echo -e "    • Оболочка и репо  : Fish (/usr/bin/fish) + Konsole | Репо: ${REPO_STATUS}"
 prompt_reboot_timer

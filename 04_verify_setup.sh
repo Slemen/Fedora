@@ -275,6 +275,11 @@ fi
 missing_11=()
 command -v steam >/dev/null 2>&1 || missing_11+=("steam")
 command -v gamemoderun >/dev/null 2>&1 || missing_11+=("gamemoderun")
+command -v mangohud >/dev/null 2>&1 || missing_11+=("mangohud")
+if [[ ! -f "$USER_HOME/.config/MangoHud/MangoHud.conf" ]] || \
+   ! grep -qE '^[[:space:]]*gamemode([[:space:]]|$)' "$USER_HOME/.config/MangoHud/MangoHud.conf" 2>/dev/null; then
+    missing_11+=("MangoHud.conf (без gamemode)")
+fi
 if [[ ! -x /usr/local/bin/nvgame ]]; then
     missing_11+=("/usr/local/bin/nvgame")
 else
@@ -282,12 +287,14 @@ else
         || missing_11+=("nvgame: устаревший DXVK_STATE_CACHE_PATH (перезапустите Этап 2)")
     grep -q 'EUID -eq 0' /usr/local/bin/nvgame 2>/dev/null \
         || missing_11+=("nvgame: нет защиты от запуска от root (перезапустите Этап 2)")
+    grep -q 'mangohud' /usr/local/bin/nvgame 2>/dev/null \
+        || missing_11+=("nvgame: не добавлен запуск mangohud (перезапустите Этап 2)")
 fi
 for bin_name in git kate adb; do
     command -v "$bin_name" >/dev/null 2>&1 || missing_11+=("$bin_name")
 done
 if [[ ${#missing_11[@]} -eq 0 ]]; then
-    ok "11. Игровое окружение (Steam, GameMode, nvgame) и утилиты (Git, Kate, ADB) установлены"
+    ok "11. Игровое окружение (Steam, GameMode, MangoHud, nvgame) и утилиты (Git, Kate, ADB) установлены"
 else
     fail "11. Не найдены/не установлены: ${missing_11[*]}" "11"
 fi

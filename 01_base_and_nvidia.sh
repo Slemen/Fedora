@@ -549,14 +549,24 @@ fi
 
 if [[ ! -f /etc/snapper/configs/root ]]; then
     sudo snapper -c root create-config /
+    command -v restorecon >/dev/null 2>&1 && sudo restorecon -F /.snapshots 2>/dev/null || true
 fi
+
+sudo snapper -c root set-config \
+    SYNC_ACL=yes \
+    TIMELINE_CREATE=no \
+    NUMBER_CLEANUP=yes \
+    NUMBER_LIMIT=10 \
+    NUMBER_LIMIT_IMPORTANT=5 \
+    EMPTY_PRE_POST_CLEANUP=yes
+
 configure_snapper_allow_users "$TARGET_USER"
 if ! sudo snapper -c root get-config 2>/dev/null | grep -E "ALLOW_USERS.*\b${TARGET_USER}\b" >/dev/null; then
     echo -e "${YELLOW}[!] ALLOW_USERS пуст — добавляем ${TARGET_USER} вручную.${NC}"
     sudo snapper -c root set-config ALLOW_USERS="$TARGET_USER"
 fi
 sudo systemctl enable --now snapper-cleanup.timer
-sudo systemctl enable --now snapper-timeline.timer 2>/dev/null || true
+sudo systemctl disable --now snapper-timeline.timer 2>/dev/null || true
 
 configure_snapper_dnf_hook
 
