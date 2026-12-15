@@ -102,13 +102,13 @@ dnf_cfg_dump="$(dnf5 --dump-main-config 2>/dev/null || dnf --dump-main-config 2>
 dnf_cfg_ok=0
 if [[ -n "$dnf_cfg_dump" ]]; then
     if grep -qiE '^[[:space:]]*defaultyes[[:space:]]*=[[:space:]]*(1|true|yes)[[:space:]]*$' <<< "$dnf_cfg_dump" && \
-       grep -qE '^[[:space:]]*ip_resolve[[:space:]]*=[[:space:]]*4[[:space:]]*$' <<< "$dnf_cfg_dump" && \
+       grep -qiE '^[[:space:]]*ip_resolve[[:space:]]*=[[:space:]]*(4|ipv4)[[:space:]]*$' <<< "$dnf_cfg_dump" && \
        grep -qE '^[[:space:]]*max_parallel_downloads[[:space:]]*=[[:space:]]*5[[:space:]]*$' <<< "$dnf_cfg_dump"; then
         dnf_cfg_ok=1
     fi
 elif grep -qE '^[[:space:]]*\[main\]' /etc/dnf/dnf.conf 2>/dev/null && \
      grep -qiE '^[[:space:]]*defaultyes[[:space:]]*=[[:space:]]*(1|true|yes)[[:space:]]*$' /etc/dnf/dnf.conf 2>/dev/null && \
-     grep -qE '^[[:space:]]*ip_resolve[[:space:]]*=[[:space:]]*4[[:space:]]*$' /etc/dnf/dnf.conf 2>/dev/null && \
+     grep -qiE '^[[:space:]]*ip_resolve[[:space:]]*=[[:space:]]*(4|ipv4)[[:space:]]*$' /etc/dnf/dnf.conf 2>/dev/null && \
      grep -qE '^[[:space:]]*max_parallel_downloads[[:space:]]*=[[:space:]]*5[[:space:]]*$' /etc/dnf/dnf.conf 2>/dev/null; then
     dnf_cfg_ok=1
 fi
