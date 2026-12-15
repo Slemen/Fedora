@@ -34,8 +34,10 @@ format_duration() {
 
 on_exit() {
     local rc=$?
-    rm -f "$TMP_TAR" "$TMP_ZIP"
+    [[ -n "$TMP_TAR" ]] && rm -f "$TMP_TAR"
+    [[ -n "$TMP_ZIP" ]] && rm -f "$TMP_ZIP"
     if [[ -n "$SUDO_PID" ]]; then
+        pkill -P "$SUDO_PID" 2>/dev/null || true
         kill "$SUDO_PID" 2>/dev/null || true
     fi
     if [[ $FINISHED -eq 0 && $rc -ne 0 ]]; then
@@ -45,7 +47,7 @@ on_exit() {
 trap on_exit EXIT
 
 resolve_target_user() {
-    local candidate="${SUDO_USER:-$USER}"
+    local candidate="${SUDO_USER:-${USER:-$(id -un)}}"
     if [[ "$candidate" == "root" ]]; then
         local login_user
         login_user="$(logname 2>/dev/null || true)"
@@ -132,10 +134,15 @@ fi
 # [FIX] проверяем, что RPM Fusion подключён (Этап 1 выполнен), иначе gstreamer1-plugins-bad-freeworld не установится
 has_rpmfusion_repo() {
     local repo_file
+    if dnf repolist --enabled 2>/dev/null | grep -iE 'rpmfusion-(free|nonfree)' >/dev/null; then
+        return 0
+    fi
     for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
-        [[ -f "$repo_file" ]] && return 0
+        if [[ -f "$repo_file" ]] && grep -qE '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*1([[:space:]]|$)' "$repo_file" 2>/dev/null; then
+            return 0
+        fi
     done
-    dnf repolist --enabled 2>/dev/null | grep -qiE 'rpmfusion-(free|nonfree)'
+    return 1
 }
 
 if ! has_rpmfusion_repo; then
@@ -146,7 +153,7 @@ fi
 wait_for_dnf_lock
 
 sudo -v
-( while kill -0 "$PARENT_PID" 2>/dev/null; do sleep 50; sudo -n true 2>/dev/null || exit 0; done ) >/dev/null 2>&1 &
+( while kill -0 "$PARENT_PID" 2>/dev/null; do sleep 50; sudo -n true 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 &
 SUDO_PID=$!
 
 echo -e "${CYAN}======================================================================${NC}"
@@ -357,8 +364,9 @@ if ! grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_FAMILIES" && [[ "$has_nerd_f
     curl -fL --progress-bar --connect-timeout 10 --speed-limit 10240 --speed-time 15 --max-time 180 --retry 3 --retry-delay 2 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o "$TMP_ZIP"
     unzip -t "$TMP_ZIP" >/dev/null
     chmod 0644 "$TMP_ZIP"
-    run_as_user unzip -qo -j "$TMP_ZIP" "*.ttf" -d "$FONT_DIR"
-    run_as_user unzip -qo -j "$TMP_ZIP" "*.otf" -d "$FONT_DIR" 2>/dev/null || true
+    run_as_user unzip -qo -j "$TMP_ZIP" "*.ttf" "*.otf" -d "$FONT_DIR" 2>/dev/null || \
+        run_as_user unzip -qo -j "$TMP_ZIP" "*.ttf" -d "$FONT_DIR" 2>/dev/null || \
+        run_as_user unzip -qo -j "$TMP_ZIP" "*.otf" -d "$FONT_DIR"
     rm -f "$TMP_ZIP"
     TMP_ZIP=""
     run_as_user fc-cache -fv >/dev/null 2>&1 || true
@@ -569,7 +577,7 @@ if [[ -x "$FISH_BIN" ]]; then
 fi
 
 graceful_reboot() {
-    local target_user="${TARGET_USER:-${SUDO_USER:-$USER}}"
+    local target_user="${TARGET_USER:-${SUDO_USER:-${USER:-$(id -un)}}}"
     local target_uid=""
     target_uid="$(id -u "$target_user" 2>/dev/null || true)"
 
@@ -617,9 +625,7 @@ prompt_reboot_timer() {
 }
 
 FINISHED=1
-ELAPSED_SEC=$(( SECONDS - START_TS ))
-ELAPSED_M=$(( ELAPSED_SEC / 60 ))
-ELAPSED_S=$(( ELAPSED_SEC % 60 ))
+TOTAL_TIME="$(format_duration $(( SECONDS - START_TS )))"
 DOCS_BASE="$USER_HOME/Документы"
 [[ -d "$DOCS_BASE" ]] || DOCS_BASE="$USER_HOME/Documents"
 REPO_TARGET="$DOCS_BASE/Fedora"
@@ -636,7 +642,7 @@ echo -e "\n${GREEN}=============================================================
 echo -e "${GREEN}  ЭТАП 2 ЗАВЕРШЁН! Перед запуском Этапа 3 необходима перезагрузка.    ${NC}"
 echo -e "${GREEN}======================================================================${NC}"
 echo -e "${CYAN}  Сводка Этапа 2:${NC}"
-echo -e "    • Время выполнения : ${ELAPSED_M}м ${ELAPSED_S}с"
+echo -e "    • Время выполнения : ${TOTAL_TIME}"
 echo -e "    • Мультимедиа/игры : ffmpeg ${FFMPEG_VER} | враппер /usr/local/bin/nvgame"
 echo -e "    • Оболочка и репо  : Fish (/usr/bin/fish) + Konsole | Репо: ${REPO_STATUS}"
 prompt_reboot_timer

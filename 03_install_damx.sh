@@ -37,9 +37,12 @@ on_exit() {
     local rc=$?
     cd "$ORIG_DIR" 2>/dev/null || cd /tmp
     if [[ -n "$SUDO_PID" ]]; then
+        pkill -P "$SUDO_PID" 2>/dev/null || true
         kill "$SUDO_PID" 2>/dev/null || true
     fi
-    rm -rf "$WORK_BASE"
+    if [[ -n "$WORK_BASE" && -d "$WORK_BASE" ]]; then
+        rm -rf "$WORK_BASE" 2>/dev/null || sudo -n rm -rf "$WORK_BASE" 2>/dev/null || true
+    fi
     if [[ $FINISHED -eq 0 && $rc -ne 0 ]]; then
         echo -e "\n${RED}[ОШИБКА] Скрипт остановлен на шаге: ${STEP}. Исправьте причину выше и запустите снова.${NC}" >&2
     fi
@@ -47,7 +50,7 @@ on_exit() {
 trap on_exit EXIT
 
 resolve_target_user() {
-    local candidate="${SUDO_USER:-$USER}"
+    local candidate="${SUDO_USER:-${USER:-$(id -un)}}"
     if [[ "$candidate" == "root" ]]; then
         local login_user
         login_user="$(logname 2>/dev/null || true)"
@@ -112,7 +115,7 @@ if [[ -n "$LATEST_INSTALLED_KERNEL" && "$LATEST_INSTALLED_KERNEL" != "$RUNNING_K
 fi
 
 sudo -v
-( while kill -0 "$PARENT_PID" 2>/dev/null; do sleep 50; sudo -n true 2>/dev/null || exit 0; done ) >/dev/null 2>&1 &
+( while kill -0 "$PARENT_PID" 2>/dev/null; do sleep 50; sudo -n true 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 &
 SUDO_PID=$!
 
 echo -e "${CYAN}======================================================================${NC}"
@@ -121,7 +124,8 @@ echo -e "${CYAN}================================================================
 
 STEP="установка сборочных зависимостей"
 echo -e "\n${YELLOW}[1/3] Установка зависимостей для сборки модуля ядра linuwu_sense (${RUNNING_KERNEL})...${NC}"
-if dnf repoquery "kernel-devel-${RUNNING_KERNEL}" >/dev/null 2>&1; then
+if rpm -q "kernel-devel-${RUNNING_KERNEL}" >/dev/null 2>&1 || \
+   [[ -n "$(dnf repoquery -q "kernel-devel-${RUNNING_KERNEL}" 2>/dev/null || true)" ]]; then
     sudo dnf install -y "kernel-devel-${RUNNING_KERNEL}" kernel-headers gcc make tar xz
 else
     echo -e "${YELLOW}[!] Пакет kernel-devel-${RUNNING_KERNEL} не найден в репозиториях.${NC}"
@@ -177,7 +181,7 @@ try:
             break
 except Exception:
     pass
-' <<< "$API_JSON" || true)
+' <<< "$API_JSON" || true) || true
     fi
 
     if [[ -n "$DOWNLOAD_URL" && -n "$ASSET_NAME" ]]; then
@@ -370,13 +374,13 @@ if [[ "$LOCAL_ARCHIVE" != "$DEST_ARCHIVE" ]]; then
     else
         run_as_user mv -f "$LOCAL_ARCHIVE" "$DEST_ARCHIVE"
     fi
-    echo -e "${CYAN}Архив сохранён в ${ARCHIVE_STORE}.${NC}"
-    echo -e "${CYAN}Он понадобится для пересборки linuwu_sense при обновлении ядра (сервис linuwu-sense-rebuild.service).${NC}"
+    echo -e "${CYAN}Архив сохранён в ${ARCHIVE_STORE} (резервная копия на случай повторной установки DAMX).${NC}"
+    echo -e "${CYAN}Для автопересборки linuwu_sense при обновлении ядра (linuwu-sense-rebuild.service) используются исходники в /usr/src/linuwu-sense.${NC}"
 fi
 echo -e "${GREEN}✔ Установка и настройка DAMX выполнены за $(format_duration $(( SECONDS - STEP_TS ))).${NC}"
 
 graceful_reboot() {
-    local target_user="${TARGET_USER:-${SUDO_USER:-$USER}}"
+    local target_user="${TARGET_USER:-${SUDO_USER:-${USER:-$(id -un)}}}"
     local target_uid=""
     target_uid="$(id -u "$target_user" 2>/dev/null || true)"
 
@@ -424,11 +428,9 @@ prompt_reboot_timer() {
 }
 
 FINISHED=1
-ELAPSED_SEC=$(( SECONDS - START_TS ))
-ELAPSED_M=$(( ELAPSED_SEC / 60 ))
-ELAPSED_S=$(( ELAPSED_SEC % 60 ))
+TOTAL_TIME="$(format_duration $(( SECONDS - START_TS )))"
 SENSE_STATE="не загружен (активируется после перезагрузки)"
-lsmod | grep -q "^linuwu_sense" && SENSE_STATE="загружен в ядро"
+lsmod | grep "^linuwu_sense" >/dev/null && SENSE_STATE="загружен в ядро"
 REBUILD_STATE="отключён"
 systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null && REBUILD_STATE="включён"
 echo -e "\n${GREEN}======================================================================${NC}"
@@ -437,7 +439,7 @@ echo -e "${CYAN}  Подсказка: клавишу Nitro для запуска
 echo -e "${CYAN}  Параметры системы KDE -> Клавиатура -> Комбинации клавиш.           ${NC}"
 echo -e "${GREEN}======================================================================${NC}"
 echo -e "${CYAN}  Сводка Этапа 3:${NC}"
-echo -e "    • Время выполнения : ${ELAPSED_M}м ${ELAPSED_S}с"
+echo -e "    • Время выполнения : ${TOTAL_TIME}"
 echo -e "    • Модуль ядра      : linuwu_sense (${SENSE_STATE}) | автопересборка: ${REBUILD_STATE}"
 echo -e "    • Архив DAMX       : ${DEST_ARCHIVE:-$ARCHIVE_STORE}"
 prompt_reboot_timer

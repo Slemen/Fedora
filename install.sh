@@ -39,10 +39,12 @@ run_step() {
     else
         local url="${REPO_RAW}/${script_name}"
         echo -e "${CYAN}[Источник: ${url}] Загрузка с GitHub: ${script_name}${NC}"
-        curl -fsSL --connect-timeout 10 --speed-limit 5120 --speed-time 15 --max-time 60 --retry 3 --retry-delay 2 "${url}?t=$(date +%s)" -o "${WORK_DIR}/${script_name}"
-        chmod +x "${WORK_DIR}/${script_name}"
-        bash "${WORK_DIR}/${script_name}" </dev/tty
+        curl -fsSL --connect-timeout 10 --speed-limit 5120 --speed-time 15 --max-time 60 --retry 3 --retry-delay 2 "${url}?t=$(date +%s)" -o "${WORK_DIR}/${script_name}" || return $?
+        chmod +x "${WORK_DIR}/${script_name}" || return $?
+        local rc=0
+        bash "${WORK_DIR}/${script_name}" </dev/tty || rc=$?
         rm -f "${WORK_DIR}/${script_name}"
+        return "$rc"
     fi
 }
 
@@ -59,7 +61,7 @@ repeat_char() {
 }
 
 resolve_target_user() {
-    local candidate="${SUDO_USER:-$USER}"
+    local candidate="${SUDO_USER:-${USER:-$(id -un)}}"
     if [[ "$candidate" == "root" ]]; then
         local login_user
         login_user="$(logname 2>/dev/null || true)"
@@ -90,7 +92,7 @@ get_power_info() {
         fi
     done
 
-        if [[ $on_ac -eq 1 ]]; then
+    if [[ $on_ac -eq 1 ]]; then
         printf 'СЕТЬ%s' "${bat_cap:+ (${bat_cap}%)}"
     elif [[ -n "$bat_cap" ]]; then
         printf 'БАТ (%s%%)' "$bat_cap"
@@ -193,7 +195,7 @@ get_snapper_info() {
     fi
     if sudo -n true >/dev/null 2>&1; then
         local last_line
-        last_line="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {line=$0} END{print line}')"
+        last_line="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {line=$0} END{print line}' || true)"
         if [[ -n "$last_line" ]]; then
             local num date_str
             num="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' <<< "$last_line")"
@@ -212,15 +214,16 @@ while true; do
     latest_kver="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
     latest_kver="${latest_kver:-$running_kver}"
     fedora_rel="$(rpm -E %fedora 2>/dev/null || echo '?')"
-    free_root="$(df -h / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+    free_root="$(df -P -h / 2>/dev/null | awk 'NR==2 {print $4}' || true)"
     free_root="${free_root:-н/д}"
     up_str="$(uptime -p 2>/dev/null | sed -e 's/^up //' -e 's/ years\?/ г/' -e 's/ months\?/ мес/' -e 's/ weeks\?/ нед/' -e 's/ days\?/ дн/' -e 's/ hours\?/ ч/' -e 's/ minutes\?/ мин/' -e 's/,//g' || true)"
     snap_info="$(get_snapper_info)"
     power_info="$(get_power_info)"
     nv_ver="$(rpm -q --queryformat '%{VERSION}' akmod-nvidia 2>/dev/null || true)"
+    lsmod_out="$(lsmod 2>/dev/null || true)"
 
     nvidia_loaded=0
-    if lsmod | grep -qE "^nvidia(_drm|_modeset)?\b"; then
+    if grep -qE '^nvidia(_drm|_modeset)?[[:space:]]' <<< "$lsmod_out"; then
         nvidia_loaded=1
     elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
         nvidia_loaded=1
@@ -260,9 +263,9 @@ while true; do
     if [[ -x /usr/local/bin/nvgame ]] && \
        command -v fish >/dev/null 2>&1 && \
        command -v gamemoderun >/dev/null 2>&1 && \
-       [[ -f "${local_home:-$HOME}/.config/fish/config.fish" ]] && \
-       [[ -f "${local_home:-$HOME}/.config/starship.toml" ]] && \
-       [[ -f "${local_home:-$HOME}/.local/share/konsole/Fish.profile" ]]; then
+       [[ -f "${local_home:-${HOME:-}}/.config/fish/config.fish" ]] && \
+       [[ -f "${local_home:-${HOME:-}}/.config/starship.toml" ]] && \
+       [[ -f "${local_home:-${HOME:-}}/.local/share/konsole/Fish.profile" ]]; then
         s2_files_ok=1
     fi
 
@@ -280,7 +283,7 @@ while true; do
         damx_installed=1
     fi
     linuwu_loaded=0
-    lsmod | grep -q "^linuwu_sense" && linuwu_loaded=1
+    grep -q "^linuwu_sense[[:space:]]" <<< "$lsmod_out" && linuwu_loaded=1
     linuwu_src_ok=0
     [[ -d /usr/src/linuwu-sense ]] && linuwu_src_ok=1
 
@@ -300,18 +303,24 @@ while true; do
     S4="   "
     verify_note=""
     # статус-файл теперь в ~/.cache — там, куда пишет 04_verify_setup.sh
-    STATUS_FILE="${local_home:-$HOME}/.cache/fedora_verify_last.status"
+    STATUS_FILE="${local_home:-${HOME:-}}/.cache/fedora_verify_last.status"
     if [[ -f "$STATUS_FILE" ]]; then
         v_raw="$(head -n 1 "$STATUS_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
-        if [[ "$v_raw" =~ ^([0-9]+)/([0-9]+)$ ]]; then
+        v_score="${v_raw%%|*}"
+        v_kver=""
+        [[ "$v_raw" == *"|"* ]] && v_kver="${v_raw#*|}"
+        if [[ "$v_score" =~ ^([0-9]+)/([0-9]+)$ ]]; then
             v_pass="${BASH_REMATCH[1]}"
             v_total="${BASH_REMATCH[2]}"
-            if [[ "$v_total" -gt 0 && "$v_pass" -eq "$v_total" ]]; then
+            if [[ -n "$v_kver" && "$v_kver" != "$running_kver" ]]; then
+                S4="${YELLOW}[!]${NC}"
+                verify_note=" ${YELLOW}(${v_score}, другое ядро — перепроверьте)${NC}"
+            elif [[ "$v_total" -gt 0 && "$v_pass" -eq "$v_total" ]]; then
                 S4="${GREEN}[✓]${NC}"
-                verify_note=" ${GREEN}(${v_raw} OK)${NC}"
+                verify_note=" ${GREEN}(${v_score} OK)${NC}"
             else
                 S4="${YELLOW}[!]${NC}"
-                verify_note=" ${YELLOW}(${v_raw})${NC}"
+                verify_note=" ${YELLOW}(${v_score})${NC}"
             fi
         fi
     fi
@@ -319,23 +328,23 @@ while true; do
     echo -e "${CYAN}======================================================================${NC}"
     echo -e "${CYAN}   УСТАНОВКА И НАСТРОЙКА FEDORA KDE ДЛЯ ACER NITRO V15-51             ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
-    echo -e "  Система  : Fedora ${fedora_rel} | Ядро: ${running_kver} | Питание: ${power_info}"
+    echo -e "  Система       : Fedora ${fedora_rel} | Ядро: ${running_kver} | Питание: ${power_info}"
     if [[ "$running_kver" != "$latest_kver" ]]; then
         echo -e "  ${RED}[!] Загружено ядро ${running_kver}, установлено ${latest_kver} — требуется перезагрузка.${NC}"
     fi
     echo -e "  Диск и снимок : Свободно на /: ${free_root}${up_str:+ | Время работы: $up_str} | Снимок: ${snap_info}"
-    echo -e "  Состояние: ${gpu_status} | ${sense_status}"
+    echo -e "  Состояние     : ${gpu_status} | ${sense_status}"
     echo -e "${CYAN}----------------------------------------------------------------------${NC}"
     echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: База, RPM Fusion, Btrfs Assistant, NVIDIA, sysctl, Wi-Fi"
     echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, nvgame, утилиты и терминал"
     echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Установка Div Acer Manager Max (DAMX — кулеры и батарея)"
     echo -e "  ${GREEN}4)${NC} ${S4} Этап 4: Диагностика и проверка системы (16 пунктов)${verify_note}"
-    echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук (обязательно после Этапов 1, 2 и 3)"
+    echo -e "  ${YELLOW}5)${NC}     Перезагрузить ноутбук (если отменили автотаймер)"
     echo -e "  ${RED}0)${NC}     Выход"
     echo -e "${CYAN}----------------------------------------------------------------------${NC}"
     echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[!]${NC} замечания (проверьте Этап 4)   ${YELLOW}[↻]${NC} нужен ребут/перевход   [ ] не выполнено"
     echo -e "${CYAN}======================================================================${NC}"
-    read -rp "Выберите пункт [0-5]: " choice </dev/tty
+    read -rp "Выберите пункт [0-5]: " choice </dev/tty || { echo ""; exit 0; }
     choice="${choice//[[:space:]]/}"
 
     case "$choice" in

@@ -19,7 +19,7 @@ ok()   { echo -e "${GREEN}[ OK ]${NC} $1"; ((++PASS)); }
 fail() { echo -e "${RED}[FAIL]${NC} $1"; ((++FAIL)); FAILED_ITEMS+=("$2"); }
 
 resolve_target_user() {
-    local candidate="${SUDO_USER:-$USER}"
+    local candidate="${SUDO_USER:-${USER:-$(id -un)}}"
     if [[ "$candidate" == "root" ]]; then
         local login_user
         login_user="$(logname 2>/dev/null || true)"
@@ -75,14 +75,22 @@ if [[ -n "$LATEST_KVER" && "$LATEST_KVER" != "$RUNNING_KVER" ]]; then
     echo -e "${RED}    Перезагрузите ноутбук (пункт 5 меню), иначе проверки NVIDIA, ntsync, iTCO_wdt и DAMX могут дать FAIL.${NC}\n"
 fi
 
+LSMOD_OUT="$(lsmod 2>/dev/null || true)"
+
 # 1. DNF5 и RPM Fusion
 has_rpmfusion_repo() {
     local repo_file
+    if dnf repolist --enabled 2>/dev/null | grep -iE 'rpmfusion-(free|nonfree)' >/dev/null; then
+        return 0
+    fi
+
     for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
-        [[ -f "$repo_file" ]] && return 0
+        if [[ -f "$repo_file" ]] && grep -qE '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*1([[:space:]]|$)' "$repo_file" 2>/dev/null; then
+            return 0
+        fi
     done
 
-    dnf repolist --enabled 2>/dev/null | grep -qiE 'rpmfusion-(free|nonfree)'
+    return 1
 }
 
 appstream_extra=""
@@ -90,22 +98,38 @@ if rpm -q rpmfusion-free-appstream-data >/dev/null 2>&1 && rpm -q rpmfusion-nonf
     appstream_extra=" + AppStream-данные (Free/Nonfree)"
 fi
 
-if grep -q "^\[main\]" /etc/dnf/dnf.conf 2>/dev/null && \
-   grep -q "defaultyes=True" /etc/dnf/dnf.conf 2>/dev/null && \
-   grep -q "ip_resolve=4" /etc/dnf/dnf.conf 2>/dev/null && \
-   grep -q "max_parallel_downloads=5" /etc/dnf/dnf.conf 2>/dev/null && \
-   has_rpmfusion_repo; then
-    ok "1. DNF5 настроен ([main], defaultyes, IPv4, 5 потоков) и репозитории RPM Fusion подключены${appstream_extra}"
+dnf_cfg_dump="$(dnf5 --dump-main-config 2>/dev/null || dnf --dump-main-config 2>/dev/null || true)"
+dnf_cfg_ok=0
+if [[ -n "$dnf_cfg_dump" ]]; then
+    if grep -qiE '^[[:space:]]*defaultyes[[:space:]]*=[[:space:]]*(1|true|yes)[[:space:]]*$' <<< "$dnf_cfg_dump" && \
+       grep -qE '^[[:space:]]*ip_resolve[[:space:]]*=[[:space:]]*4[[:space:]]*$' <<< "$dnf_cfg_dump" && \
+       grep -qE '^[[:space:]]*max_parallel_downloads[[:space:]]*=[[:space:]]*5[[:space:]]*$' <<< "$dnf_cfg_dump"; then
+        dnf_cfg_ok=1
+    fi
+elif grep -qE '^[[:space:]]*\[main\]' /etc/dnf/dnf.conf 2>/dev/null && \
+     grep -qiE '^[[:space:]]*defaultyes[[:space:]]*=[[:space:]]*(1|true|yes)[[:space:]]*$' /etc/dnf/dnf.conf 2>/dev/null && \
+     grep -qE '^[[:space:]]*ip_resolve[[:space:]]*=[[:space:]]*4[[:space:]]*$' /etc/dnf/dnf.conf 2>/dev/null && \
+     grep -qE '^[[:space:]]*max_parallel_downloads[[:space:]]*=[[:space:]]*5[[:space:]]*$' /etc/dnf/dnf.conf 2>/dev/null; then
+    dnf_cfg_ok=1
+fi
+
+if [[ "$dnf_cfg_ok" -eq 1 ]] && has_rpmfusion_repo; then
+    ok " 1. DNF5 настроен ([main], defaultyes, IPv4, 5 потоков) и репозитории RPM Fusion подключены${appstream_extra}"
 else
-    fail "1. Настройки DNF5 или репозитории RPM Fusion не активны" "1"
+    fail " 1. Настройки DNF5 или репозитории RPM Fusion не активны" "1"
 fi
 
 # 2. Btrfs Assistant, Snapper и автоснимки DNF5
 snapper_user_ok=0
-if [[ -f /etc/snapper/configs/root ]]; then
+snapper_cfg_exists=0
+if sudo test -f /etc/snapper/configs/root; then
+    snapper_cfg_exists=1
     # Прямое чтение файла надёжнее и быстрее, чем парсинг вывода snapper get-config
     allow_users_val="$(sudo awk -F'"' '/^[[:space:]]*ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || true)"
-    for u in ${allow_users_val//,/ }; do
+    allow_users_arr=()
+    IFS=', ' read -ra allow_users_arr <<< "$allow_users_val" || true
+    for u in "${allow_users_arr[@]}"; do
+        [[ -n "$u" ]] || continue
         if [[ "$u" == "$TARGET_USER" ]]; then
             snapper_user_ok=1
             break
@@ -134,18 +158,18 @@ if systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null; then
 fi
 
 if command -v btrfs-assistant >/dev/null 2>&1 && \
-   [[ -f /etc/snapper/configs/root ]] && \
+   [[ "$snapper_cfg_exists" -eq 1 ]] && \
    [[ "$snapper_user_ok" -eq 1 ]] && \
    [[ "$snapper_hook_ok" -eq 1 ]] && \
    [[ "$snapper_timers_ok" -eq 1 ]]; then
-    ok "2. Btrfs Assistant, Snapper (root + ALLOW_USERS), таймер очистки и рабочий хук DNF5 настроены"
+    ok " 2. Btrfs Assistant, Snapper (root + ALLOW_USERS), таймер очистки и рабочий хук DNF5 настроены"
 else
-    fail "2. Btrfs Assistant, конфиг Snapper, ALLOW_USERS, таймер или хук DNF5 не настроены" "2"
+    fail " 2. Btrfs Assistant, конфиг Snapper, ALLOW_USERS, таймер или хук DNF5 не настроены" "2"
 fi
 
 # 3. Графический стек (NVIDIA + intel-media-driver + Vulkan с учётом RTD3)
 nvidia_ok=0
-if lsmod | awk '{print $1}' | grep -qE '^nvidia(_drm|_modeset)?$'; then
+if grep -qE '^nvidia(_drm|_modeset)?[[:space:]]' <<< "$LSMOD_OUT"; then
     nvidia_ok=1
 elif command -v nvidia-smi >/dev/null 2>&1; then
     if nvidia-smi -L >/dev/null 2>&1 || { sleep 1; nvidia-smi -L >/dev/null 2>&1; }; then
@@ -159,25 +183,25 @@ if [[ "$nvidia_ok" -eq 1 ]] && \
    rpm -q vulkan-loader >/dev/null 2>&1 && \
    rpm -q vulkan-tools >/dev/null 2>&1 && \
    rpm -q mesa-demos >/dev/null 2>&1; then
-    ok "3. Графический стек активен (NVIDIA + 32-bit libs + intel-media-driver + Vulkan + vulkan-tools + mesa-demos)"
+    ok " 3. Графический стек активен (NVIDIA + 32-bit libs + intel-media-driver + Vulkan + vulkan-tools + mesa-demos)"
 else
-    fail "3. Драйвер NVIDIA не активен или отсутствуют xorg-x11-drv-nvidia-libs.i686 / intel-media-driver / vulkan-loader / vulkan-tools / mesa-demos" "3"
+    fail " 3. Драйвер NVIDIA не активен или отсутствуют xorg-x11-drv-nvidia-libs.i686 / intel-media-driver / vulkan-loader / vulkan-tools / mesa-demos" "3"
 fi
 
 # 4. ZRAM
-if swapon --show 2>/dev/null | grep -q "zram"; then
-    ok "4. Сжатая память ZRAM активна"
+if swapon --show 2>/dev/null | grep "zram" >/dev/null; then
+    ok " 4. Сжатая память ZRAM активна"
 else
-    fail "4. ZRAM не активен (проверьте swapon --show)" "4"
+    fail " 4. ZRAM не активен (проверьте swapon --show)" "4"
 fi
 
 # 5. Сетевой планировщик CAKE + BBR и Wi-Fi powersave off
 if [[ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)" == "bbr" ]] && \
    [[ "$(sysctl -n net.core.default_qdisc 2>/dev/null)" == "cake" ]] && \
    [[ -f /etc/NetworkManager/conf.d/wifi-powersave-off.conf ]]; then
-    ok "5. Сеть: CAKE + BBR активны, энергосбережение Wi-Fi отключено"
+    ok " 5. Сеть: CAKE + BBR активны, энергосбережение Wi-Fi отключено"
 else
-    fail "5. Сетевой стек CAKE + BBR или правило Wi-Fi powersave не применены" "5"
+    fail " 5. Сетевой стек CAKE + BBR или правило Wi-Fi powersave не применены" "5"
 fi
 
 # 6. Ядерные твики памяти и CPU
@@ -187,9 +211,9 @@ if [[ "$(sysctl -n vm.swappiness 2>/dev/null)" == "180" ]] && \
    [[ "$(sysctl -n vm.compaction_proactiveness 2>/dev/null)" == "0" ]] && \
    [[ "$(sysctl -n kernel.nmi_watchdog 2>/dev/null)" == "0" ]] && \
    [[ "$(sysctl -n kernel.split_lock_mitigate 2>/dev/null)" == "0" ]]; then
-    ok "6. Ядерные твики памяти и CPU (swappiness=180, max_map_count, vfs_cache=50, compaction=0, nmi_watchdog=0, split_lock=0) применены"
+    ok " 6. Ядерные твики памяти и CPU (swappiness=180, max_map_count, vfs_cache=50, compaction=0, nmi_watchdog=0, split_lock=0) применены"
 else
-    fail "6. Ядерные твики sysctl применены не полностью" "6"
+    fail " 6. Ядерные твики sysctl применены не полностью" "6"
 fi
 
 # 7. Устройство ntsync и udev
@@ -207,19 +231,19 @@ fi
 
 if [[ "$ntsync_udev_ok" -eq 1 && "$ntsync_modload_ok" -eq 1 ]]; then
     if [[ -c /dev/ntsync ]]; then
-        ok "7. NTSYNC: udev-правила применены, /dev/ntsync доступен"
+        ok " 7. NTSYNC: udev-правила применены, /dev/ntsync доступен"
     else
-        ok "7. NTSYNC: настроен (udev + modules-load), /dev/ntsync появится при первом запуске игры"
+        ok " 7. NTSYNC: настроен (udev + modules-load), /dev/ntsync появится при первом запуске игры"
     fi
 else
-    fail "7. NTSYNC настроен не полностью: udev=${ntsync_udev_ok}, modules-load=${ntsync_modload_ok}, /dev/ntsync=$([[ -c /dev/ntsync ]] && echo yes || echo no)" "7"
+    fail " 7. NTSYNC настроен не полностью: udev=${ntsync_udev_ok}, modules-load=${ntsync_modload_ok}, /dev/ntsync=$([[ -c /dev/ntsync ]] && echo yes || echo no)" "7"
 fi
 
 # 8. Лимит логов journald
 if [[ -f /etc/systemd/journald.conf.d/99-size-limit.conf ]]; then
-    ok "8. Лимит размера логов systemd-journald (150 МБ) настроен"
+    ok " 8. Лимит размера логов systemd-journald (150 МБ) настроен"
 else
-    fail "8. Лимит логов journald не применён" "8"
+    fail " 8. Лимит логов journald не применён" "8"
 fi
 
 # 9. Кодеки FFmpeg, Bluetooth-аудио и драйвер VA-API NVIDIA
@@ -234,9 +258,9 @@ for pkg in libfreeaptx libldac fdk-aac; do
     rpm -q "$pkg" >/dev/null 2>&1 || missing_9+=("$pkg")
 done
 if [[ ${#missing_9[@]} -eq 0 ]]; then
-    ok "9. Полные кодеки FFmpeg, Bluetooth-кодеки (aptx/ldac/aac) и VA-API NVIDIA установлены"
+    ok " 9. Полные кодеки FFmpeg, Bluetooth-кодеки (aptx/ldac/aac) и VA-API NVIDIA установлены"
 else
-    fail "9. Не установлены компоненты: ${missing_9[*]}" "9"
+    fail " 9. Не установлены компоненты: ${missing_9[*]}" "9"
 fi
 
 # 10. PipeWire
@@ -271,7 +295,7 @@ fi
 # 12. Блокировка iTCO_wdt
 if grep -q "blacklist iTCO_wdt" /etc/modprobe.d/watchdog.conf 2>/dev/null && \
    grep -qE '(^|[[:space:]])modprobe\.blacklist=[^[:space:]]*iTCO_wdt' /proc/cmdline 2>/dev/null && \
-   ! lsmod | grep -q "^iTCO_wdt"; then
+   ! grep -q "^iTCO_wdt[[:space:]]" <<< "$LSMOD_OUT"; then
     ok "12. Аппаратный таймер iTCO_wdt заблокирован (modprobe + GRUB)"
 else
     fail "12. Модуль iTCO_wdt не заблокирован в GRUB или всё ещё загружен (проверьте перезагрузку)" "12"
@@ -300,13 +324,14 @@ missing_14=()
 if ! command -v DAMX >/dev/null 2>&1 && [[ ! -x /usr/bin/DAMX ]]; then
     missing_14+=("DAMX не найден")
 fi
-lsmod | grep -q "^linuwu_sense" || missing_14+=("модуль linuwu_sense не загружен")
+grep -q "^linuwu_sense[[:space:]]" <<< "$LSMOD_OUT" || missing_14+=("модуль linuwu_sense не загружен")
 [[ -d /usr/src/linuwu-sense ]] || missing_14+=("исходники /usr/src/linuwu-sense отсутствуют")
 systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null || missing_14+=("сервис автопересборки выключен")
 if [[ ${#missing_14[@]} -eq 0 ]]; then
     ok "14. Div Acer Manager Max (DAMX), linuwu_sense и автопересборка на новом ядре активны"
 else
-    missing_14_str="$(IFS=', '; echo "${missing_14[*]}")"
+    missing_14_str="$(printf ', %s' "${missing_14[@]}")"
+    missing_14_str="${missing_14_str:2}"
     fail "14. ${missing_14_str}" "14"
 fi
 
@@ -339,7 +364,8 @@ echo -e "  ИТОГ ПРОВЕРКИ: ${GREEN}УСПЕШНО: ${PASS}${NC} | ${R
 if [[ "$FAIL" -eq 0 ]]; then
     echo -e "  ${GREEN}Все проверки пройдены! Система полностью настроена.${NC}"
 else
-    failed_list_str="$(IFS=', '; echo "${FAILED_ITEMS[*]}")"
+    failed_list_str="$(printf ', %s' "${FAILED_ITEMS[@]}")"
+    failed_list_str="${failed_list_str:2}"
     echo -e "  ${RED}Проваленные пункты: № ${failed_list_str}.${NC}"
     echo -e "  ${RED}Обнаружены замечания. Если вы только что завершили этап, перезагрузите ноутбук (пункт 5 меню).${NC}"
 fi
@@ -347,9 +373,9 @@ echo -e "${CYAN}================================================================
 
 # статус-файл в ~/.cache — его читает меню install.sh
 STATUS_FILE="${USER_HOME}/.cache/fedora_verify_last.status"
-mkdir -p "${USER_HOME}/.cache" 2>/dev/null || true
+run_as_user mkdir -p "${USER_HOME}/.cache" 2>/dev/null || true
 TOTAL_CHECKS=$(( PASS + FAIL ))
-printf '%s/%s\n' "$PASS" "$TOTAL_CHECKS" > "$STATUS_FILE" 2>/dev/null || true
+printf '%s/%s|%s\n' "$PASS" "$TOTAL_CHECKS" "$RUNNING_KVER" > "$STATUS_FILE" 2>/dev/null || true
 if [[ -f "$STATUS_FILE" && "$(id -un)" == "root" ]]; then
     chown "$TARGET_USER:$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")" "$STATUS_FILE" 2>/dev/null || true
 fi
@@ -366,7 +392,7 @@ if command -v zramctl >/dev/null 2>&1; then
     zram_line="$(zramctl --noheadings --output NAME,DISKSIZE,DATA,COMPR 2>/dev/null | head -n 1 | awk '{printf "%s: лимит %s (данные %s -> сжато %s)", $1, $2, $3, $4}' || true)"
     [[ -n "$zram_line" ]] && echo -e "    • Память ZRAM: ${zram_line}"
 fi
-if lsmod | grep -q "^linuwu_sense"; then
+if grep -q "^linuwu_sense[[:space:]]" <<< "$LSMOD_OUT"; then
     echo -e "    • Контроллер : модуль linuwu_sense активен (DAMX готов к работе)"
 fi
 echo -e "${CYAN}======================================================================${NC}"

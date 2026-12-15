@@ -33,6 +33,7 @@ format_duration() {
 on_exit() {
     local rc=$?
     if [[ -n "$SUDO_PID" ]]; then
+        pkill -P "$SUDO_PID" 2>/dev/null || true
         kill "$SUDO_PID" 2>/dev/null || true
     fi
     if [[ $FINISHED -eq 0 && $rc -ne 0 ]]; then
@@ -42,7 +43,7 @@ on_exit() {
 trap on_exit EXIT
 
 resolve_target_user() {
-    local candidate="${SUDO_USER:-$USER}"
+    local candidate="${SUDO_USER:-${USER:-$(id -un)}}"
     if [[ "$candidate" == "root" ]]; then
         local login_user
         login_user="$(logname 2>/dev/null || true)"
@@ -64,32 +65,6 @@ run_as_user() {
         su -s /bin/bash "$TARGET_USER" -c "$(printf "%q " "$@")"
     else
         sudo -u "$TARGET_USER" "$@"
-    fi
-}
-
-# Проверка наличия подключённых RPM Fusion.
-# По умолчанию проверяет только ВКЛЮЧЁННЫЕ репозитории (--enabled),
-# чтобы не считать «подключённым» отключённый репозиторий.
-# Передайте "all" первым аргументом, если нужно учитывать и отключённые.
-has_rpmfusion_repo() {
-    local mode="${1:-enabled}"
-    local repo_file
-
-    if [[ "$mode" == "all" ]]; then
-        for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
-            [[ -f "$repo_file" ]] && return 0
-        done
-        dnf repolist --all 2>/dev/null | grep -qiE 'rpmfusion-(free|nonfree)'
-    else
-        if dnf repolist --enabled 2>/dev/null | grep -qiE 'rpmfusion-(free|nonfree)'; then
-            return 0
-        fi
-        for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
-            if [[ -f "$repo_file" ]] && grep -qE '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*1([[:space:]]|$)' "$repo_file" 2>/dev/null; then
-                return 0
-            fi
-        done
-        return 1
     fi
 }
 
@@ -133,9 +108,16 @@ find_akmod_fail_log() {
         printf '%s' "$fail_log"
         return 0
     fi
+    local nitro_log=""
+    nitro_log="$(find /var/cache/akmods -maxdepth 1 -type f -name "nitro-build-${kver}.log" -mmin -10 2>/dev/null || true)"
+    if [[ -n "$nitro_log" ]] && grep -qiE '(error|failed|failure)' "$nitro_log" 2>/dev/null; then
+        printf '%s' "$nitro_log"
+        return 0
+    fi
     local general_log=""
     general_log="$(find /var/cache/akmods -maxdepth 2 -type f -name "akmods.log" -mmin -10 2>/dev/null | head -n 1 || true)"
-    if [[ -n "$general_log" ]] && grep -qiE "(error|failed|failure).*${kver//./\\.}" "$general_log" 2>/dev/null; then
+    if [[ -n "$general_log" ]] && grep -qiE '(error|failed|failure)' "$general_log" 2>/dev/null \
+        && grep -qF "$kver" "$general_log" 2>/dev/null; then
         printf '%s' "$general_log"
         return 0
     fi
@@ -161,7 +143,7 @@ wait_nvidia_akmod() {
     fi
     if [[ $initial_built -eq 0 && $initial_busy -eq 0 ]] && command -v akmods >/dev/null 2>&1; then
         sudo mkdir -p /var/cache/akmods
-        sudo akmods --kernels "$target_kver" >/var/cache/akmods/nitro-build-"${target_kver}".log 2>&1 &
+        sudo sh -c 'akmods --kernels "$1" >"$2" 2>&1' _ "$target_kver" "/var/cache/akmods/nitro-build-${target_kver}.log" &
     fi
 
     while [[ $elapsed -lt $max_wait ]]; do
@@ -178,14 +160,14 @@ wait_nvidia_akmod() {
             built=1
         fi
 
-        if [[ -n "$fail_logs" && $busy -eq 0 ]]; then
+        if [[ $built -eq 0 && -n "$fail_logs" && $busy -eq 0 ]]; then
             printf "\r${RED}[!] Обнаружен лог ошибки сборки akmods (%s). Хвост лога:\033[K${NC}\n" "$fail_logs"
             tail -n 15 "$fail_logs" 2>/dev/null || true
             return 1
         fi
 
         if [[ $built -eq 0 && $busy -eq 0 && $elapsed -ge 20 ]]; then
-            printf "\r${RED}[!] Сборка akmods завершилась, но модуль NVIDIA для ядра %s не найден. Проверьте /var/cache/akmods/.\033[K${NC}\n" "$target_kver"
+            printf "\r${RED}[!] Сборка akmods завершилась, но модуль NVIDIA для ядра %s не найден. Проверьте /var/cache/akmods/ (в т.ч. nitro-build-%s.log).\033[K${NC}\n" "$target_kver" "$target_kver"
             return 1
         fi
 
@@ -231,10 +213,10 @@ configure_locale_and_timezone() {
         target_group="$(id -gn "$target_user")"
         target_home="$(getent passwd "$target_user" | cut -d: -f6)"
     else
-        target_group="$(id -gn "$USER")"
-        target_home="$HOME"
+        target_group="$(id -gn "${USER:-$(id -un)}")"
+        target_home="${HOME:-}"
     fi
-    target_home="${target_home:-$HOME}"
+    target_home="${target_home:-${HOME:-}}"
 
     sudo dnf install -y glibc-langpack-uk glibc-langpack-ru
 
@@ -242,14 +224,17 @@ configure_locale_and_timezone() {
         sudo sed -i '/^LC_TIME=/d' /etc/locale.conf
     fi
 
-    if ! localectl list-locales 2>/dev/null | grep -qiE '^ru_RU\.utf-?8$'; then
+    local available_locales=""
+    available_locales="$(localectl list-locales 2>/dev/null || true)"
+
+    if ! grep -qiE '^ru_RU\.utf-?8$' <<< "$available_locales"; then
         printf "${YELLOW}[!] Локаль ru_RU.UTF-8 недоступна даже после установки glibc-langpack-ru — настройка локали пропущена, часовой пояс будет применён.${NC}\n"
         skip_locale=1
     fi
 
     if [[ $skip_locale -eq 1 ]]; then
         :
-    elif localectl list-locales 2>/dev/null | grep -qiE '^uk_UA\.utf-?8$'; then
+    elif grep -qiE '^uk_UA\.utf-?8$' <<< "$available_locales"; then
         sudo localectl set-locale \
             LANG="ru_RU.UTF-8" \
             LC_NUMERIC="uk_UA.UTF-8" \
@@ -326,7 +311,7 @@ if match:
     ]
 
 merged = list(dict.fromkeys(current + desired))
-new_line = f'ALLOW_USERS="{",".join(merged)}"'
+new_line = f'ALLOW_USERS="{" ".join(merged)}"'
 
 if match:
     text = re.sub(r'(?m)^\s*ALLOW_USERS\s*=\s*"[^"]*"', new_line, text, count=1)
@@ -406,7 +391,7 @@ if [[ $net_ok -eq 0 ]]; then
     exit 1
 fi
 
-free_mb=$(df -BM / | awk 'NR==2{gsub("M","",$4); print $4}')
+free_mb=$(df -P -BM / | awk 'NR==2{gsub("M","",$4); print $4}')
 if [[ "${free_mb:-0}" -lt 3072 ]]; then
     echo -e "${RED}Ошибка: на корневом разделе / свободно менее 3 ГБ (${free_mb:-0} МБ). Освободите место перед установкой.${NC}" >&2
     exit 1
@@ -415,7 +400,7 @@ fi
 wait_for_dnf_lock
 
 sudo -v
-( while kill -0 "$PARENT_PID" 2>/dev/null; do sleep 50; sudo -n true 2>/dev/null || exit 0; done ) >/dev/null 2>&1 &
+( while kill -0 "$PARENT_PID" 2>/dev/null; do sleep 50; sudo -n true 2>/dev/null || exit 0; done ) </dev/null >/dev/null 2>&1 &
 SUDO_PID=$!
 
 check_ac_power() {
@@ -448,7 +433,7 @@ run_inhibited() {
 }
 
 graceful_reboot() {
-    local target_user="${TARGET_USER:-${SUDO_USER:-$USER}}"
+    local target_user="${TARGET_USER:-${SUDO_USER:-${USER:-$(id -un)}}}"
     local target_uid=""
     target_uid="$(id -u "$target_user" 2>/dev/null || true)"
 
@@ -502,32 +487,7 @@ check_ac_power
 
 STEP="настройка DNF5"
 echo -e "\n${YELLOW}[1/8] Настройка пакетного менеджера DNF5 ([main], defaultyes, IPv4, 5 потоков)...${NC}"
-DNF_CONF="/etc/dnf/dnf.conf"
-sudo touch "$DNF_CONF"
-grep -q "^\[main\]" "$DNF_CONF" || echo "[main]" | sudo tee -a "$DNF_CONF" >/dev/null
-
-for param in "defaultyes=True" "ip_resolve=4" "max_parallel_downloads=5"; do
-    key="${param%%=*}"
-    val="${param#*=}"
-    sudo python3 - "$DNF_CONF" "$key" "$val" << 'PY'
-import sys, pathlib, re
-path, key, val = sys.argv[1], sys.argv[2], sys.argv[3]
-p = pathlib.Path(path)
-lines = p.read_text(encoding="utf-8", errors="replace").splitlines() if p.exists() else []
-pattern = re.compile(rf"^\s*{re.escape(key)}\s*=")
-replaced = False
-out = []
-for line in lines:
-    if pattern.match(line):
-        out.append(f"{key}={val}")
-        replaced = True
-    else:
-        out.append(line)
-if not replaced:
-    out.append(f"{key}={val}")
-p.write_text("\n".join(out) + "\n", encoding="utf-8")
-PY
-done
+sudo dnf5 config-manager setopt defaultyes=True ip_resolve=4 max_parallel_downloads=5
 
 STEP="ограничение зеркал Fedora по региону"
 echo -e "\n${YELLOW}[1.5/8] Ограничение зеркал Fedora по региону (country=eu)...${NC}"
@@ -556,14 +516,15 @@ sudo dnf install -y \
     "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VER}.noarch.rpm"
 sudo dnf install -y rpmfusion-free-appstream-data rpmfusion-nonfree-appstream-data || true
 sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1 || true
+all_repos="$(dnf repolist --all 2>/dev/null | awk '{print $1}' || true)"
 for repo_id in rpmfusion-free rpmfusion-free-updates rpmfusion-nonfree rpmfusion-nonfree-updates; do
-    if dnf repolist --all 2>/dev/null | awk '{print $1}' | grep -qx "$repo_id"; then
+    if grep -Fxq "$repo_id" <<< "$all_repos"; then
         sudo dnf config-manager setopt "${repo_id}.enabled=1" || true
     fi
 done
 
 for rawhide_repo in rpmfusion-free-rawhide rpmfusion-nonfree-rawhide; do
-    if dnf repolist --all 2>/dev/null | awk '{print $1}' | grep -qx "$rawhide_repo"; then
+    if grep -Fxq "$rawhide_repo" <<< "$all_repos"; then
         sudo dnf config-manager setopt "${rawhide_repo}.enabled=0" || true
     fi
 done
@@ -590,7 +551,7 @@ if [[ ! -f /etc/snapper/configs/root ]]; then
     sudo snapper -c root create-config /
 fi
 configure_snapper_allow_users "$TARGET_USER"
-if ! sudo snapper -c root get-config 2>/dev/null | grep -q "ALLOW_USERS.*\b${TARGET_USER}\b"; then
+if ! sudo snapper -c root get-config 2>/dev/null | grep -E "ALLOW_USERS.*\b${TARGET_USER}\b" >/dev/null; then
     echo -e "${YELLOW}[!] ALLOW_USERS пуст — добавляем ${TARGET_USER} вручную.${NC}"
     sudo snapper -c root set-config ALLOW_USERS="$TARGET_USER"
 fi
@@ -693,9 +654,7 @@ sudo grubby --update-kernel=ALL --remove-args="modprobe.blacklist=iTCO_wdt,iTCO_
 sudo grubby --update-kernel=ALL --args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
 
 FINISHED=1
-ELAPSED_SEC=$(( SECONDS - START_TS ))
-ELAPSED_M=$(( ELAPSED_SEC / 60 ))
-ELAPSED_S=$(( ELAPSED_SEC % 60 ))
+TOTAL_TIME="$(format_duration $(( SECONDS - START_TS )))"
 NV_VER="$(rpm -q --queryformat '%{VERSION}-%{RELEASE}' akmod-nvidia 2>/dev/null || echo 'не установлен')"
 NET_ALGO="$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo 'n/a') + $(sysctl -n net.core.default_qdisc 2>/dev/null || echo 'n/a')"
 TZ_NOW="$(timedatectl show --property=Timezone --value 2>/dev/null || echo 'n/a')"
@@ -707,7 +666,7 @@ echo -e "${CYAN}  Сводка Этапа 1:${NC}"
 REPO_INF="не клонирован"
 [[ -d "$REPO_TARGET/.git" ]] && REPO_INF="склонирован ($REPO_TARGET)"
 SNAP_NUM="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {n=$1} END{gsub(/ /,"",n); print n}' || true)"
-echo -e "    • Время выполнения : ${ELAPSED_M}м ${ELAPSED_S}с"
+echo -e "    • Время выполнения : ${TOTAL_TIME}"
 echo -e "    • Драйвер NVIDIA   : akmod-nvidia ${NV_VER}"
 echo -e "    • Сеть и время     : ${NET_ALGO} | TZ: ${TZ_NOW}"
 if [[ -n "$SNAP_NUM" ]]; then
