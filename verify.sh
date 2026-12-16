@@ -6,6 +6,7 @@ set -uo pipefail
 # ==============================================================================
 
 GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
 RED='\033[0;31m'
 CYAN='\033[0;36m'
 NC='\033[0m'
@@ -108,7 +109,6 @@ else
 fi
 
 # 3. Графический стек (NVIDIA + Power + intel-media-driver + Vulkan)
-# Читаем RTD3 до вызова nvidia-smi, чтобы не разбудить видеокарту раньше времени
 rtd3_line="$(grep -h "Runtime D3 status:" /proc/driver/nvidia/gpus/*/power 2>/dev/null | head -n 1 | sed 's/^[[:space:]]*//' || true)"
 missing_3=()
 nvidia_ok=0
@@ -129,27 +129,37 @@ else
 fi
 
 # 4. ZRAM
-swapon --show 2>/dev/null | grep -q "zram" && ok " 4. Сжатая память ZRAM активна" || fail " 4. ZRAM не активен" "4"
+swapon --show 2>/dev/null | grep "zram" >/dev/null && ok " 4. Сжатая память ZRAM активна" || fail " 4. ZRAM не активен" "4"
 
 # 5. Сеть CAKE + BBR и Wi-Fi powersave off
-if [[ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)" == "bbr" ]] && \
-   [[ "$(sysctl -n net.core.default_qdisc 2>/dev/null)" == "cake" ]] && \
-   [[ -f /etc/NetworkManager/conf.d/wifi-powersave-off.conf ]]; then
+missing_5=()
+[[ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)" == "bbr" ]] || missing_5+=("bbr")
+[[ "$(sysctl -n net.core.default_qdisc 2>/dev/null)" == "cake" ]] || missing_5+=("cake")
+[[ -f /etc/NetworkManager/conf.d/wifi-powersave-off.conf ]] || missing_5+=("wifi-powersave-off.conf")
+if [[ ${#missing_5[@]} -eq 0 ]]; then
     ok " 5. Сеть: CAKE + BBR активны, энергосбережение Wi-Fi отключено"
 else
-    fail " 5. Сетевой стек CAKE + BBR или правило Wi-Fi powersave не применены" "5"
+    fail " 5. Не применены сетевые настройки: ${missing_5[*]}" "5"
 fi
 
 # 6. Ядерные твики памяти и CPU (полная проверка всех 6 параметров)
-if [[ "$(sysctl -n vm.swappiness 2>/dev/null)" == "180" ]] && \
-   [[ "$(sysctl -n vm.max_map_count 2>/dev/null)" == "2147483642" ]] && \
-   [[ "$(sysctl -n vm.vfs_cache_pressure 2>/dev/null)" == "50" ]] && \
-   [[ "$(sysctl -n vm.compaction_proactiveness 2>/dev/null)" == "0" ]] && \
-   [[ "$(sysctl -n kernel.nmi_watchdog 2>/dev/null)" == "0" ]] && \
-   [[ "$(sysctl -n kernel.split_lock_mitigate 2>/dev/null)" == "0" ]]; then
+missing_6=()
+for pair in \
+    "vm.swappiness=180" \
+    "vm.max_map_count=2147483642" \
+    "vm.vfs_cache_pressure=50" \
+    "vm.compaction_proactiveness=0" \
+    "kernel.nmi_watchdog=0" \
+    "kernel.split_lock_mitigate=0"; do
+    p_key="${pair%%=*}"
+    p_exp="${pair#*=}"
+    p_val="$(sysctl -n "$p_key" 2>/dev/null || echo 'n/a')"
+    [[ "$p_val" == "$p_exp" ]] || missing_6+=("${p_key}=${p_val} (ожидалось ${p_exp})")
+done
+if [[ ${#missing_6[@]} -eq 0 ]]; then
     ok " 6. Ядерные твики памяти и CPU (все 6 параметров sysctl) применены"
 else
-    fail " 6. Ядерные твики sysctl применены не полностью" "6"
+    fail " 6. Твики sysctl не совпали: ${missing_6[*]}" "6"
 fi
 
 # 7. NTSYNC
@@ -216,18 +226,22 @@ else
 fi
 
 # 13. Терминал Konsole, Fish, Starship и Nano (полная проверка профиля и шрифта)
+FONTS_LIST="$(run_as_user fc-list : family 2>/dev/null || true)"
 FISH_PROFILE="$USER_HOME/.local/share/konsole/Fish.profile"
-if grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null && \
-   [[ -f "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme" ]] && \
-   [[ -f "$FISH_PROFILE" ]] && \
-   grep -qE "^Font=JetBrainsMono Nerd Font,[0-9]+," "$FISH_PROFILE" 2>/dev/null && \
-   run_as_user fc-list : family 2>/dev/null | grep -qi "JetBrainsMono Nerd Font" && \
-   command -v fish >/dev/null 2>&1 && \
-   command -v starship >/dev/null 2>&1 && \
-   [[ -f "$USER_HOME/.nanorc" ]]; then
+missing_13=()
+grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null || missing_13+=("DefaultProfile=Fish.profile в konsolerc")
+[[ -f "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme" ]] || missing_13+=("Newbl1nk.colorscheme")
+[[ -f "$FISH_PROFILE" ]] || missing_13+=("Fish.profile")
+grep -qE "^Font=JetBrainsMono Nerd Font,[0-9]+," "$FISH_PROFILE" 2>/dev/null || missing_13+=("шрифт в Fish.profile")
+grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_LIST" || missing_13+=("шрифт JetBrainsMono Nerd Font")
+command -v fish >/dev/null 2>&1 || missing_13+=("fish")
+command -v starship >/dev/null 2>&1 || missing_13+=("starship")
+[[ -f "$USER_HOME/.nanorc" ]] || missing_13+=("~/.nanorc")
+
+if [[ ${#missing_13[@]} -eq 0 ]]; then
     ok "13. Терминал: Konsole (Fish + Newbl1nk + Nerd Font), Starship и Nano настроены"
 else
-    fail "13. Настройка Konsole, Fish, Starship или Nano не завершена" "13"
+    fail "13. Не хватает/не настроено: ${missing_13[*]}" "13"
 fi
 
 # 14. DAMX и linuwu_sense
@@ -246,16 +260,19 @@ FAILED_UNITS=$(systemctl --failed --no-legend 2>/dev/null | grep -c . || true)
 
 # 16. Локаль и часовой пояс Europe/Kyiv
 CURRENT_TZ="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
-if [[ "$CURRENT_TZ" == "Europe/Kyiv" ]] && \
-   grep -qiE '^LANG="?ru_RU\.utf-?8"?$' /etc/locale.conf 2>/dev/null && \
-   grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' /etc/locale.conf 2>/dev/null && \
-   (! grep -q "^LC_TIME=" /etc/locale.conf 2>/dev/null || grep -qiE '^LC_TIME="?ru_RU\.utf-?8"?$' /etc/locale.conf 2>/dev/null) && \
-   grep -qiE '^LANG="?ru_RU\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
-   grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
-   (! grep -q "^LC_TIME=" "$USER_HOME/.config/plasma-localerc" 2>/dev/null || grep -qiE '^LC_TIME="?ru_RU\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null); then
+missing_16=()
+[[ "$CURRENT_TZ" == "Europe/Kyiv" ]] || missing_16+=("TZ=${CURRENT_TZ:-n/a} (ожидалось Europe/Kyiv)")
+grep -qiE '^LANG="?ru_RU\.utf-?8"?$' /etc/locale.conf 2>/dev/null || missing_16+=("LANG в /etc/locale.conf")
+grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' /etc/locale.conf 2>/dev/null || missing_16+=("LC_MONETARY в /etc/locale.conf")
+(! grep -q "^LC_TIME=" /etc/locale.conf 2>/dev/null || grep -qiE '^LC_TIME="?ru_RU\.utf-?8"?$' /etc/locale.conf 2>/dev/null) || missing_16+=("LC_TIME в /etc/locale.conf")
+grep -qiE '^LANG="?ru_RU\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null || missing_16+=("LANG в plasma-localerc")
+grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null || missing_16+=("LC_MONETARY в plasma-localerc")
+(! grep -q "^LC_TIME=" "$USER_HOME/.config/plasma-localerc" 2>/dev/null || grep -qiE '^LC_TIME="?ru_RU\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null) || missing_16+=("LC_TIME в plasma-localerc")
+
+if [[ ${#missing_16[@]} -eq 0 ]]; then
     ok "16. Локаль (ru_RU интерфейс и время, uk_UA форматы) и часовой пояс Europe/Kyiv настроены"
 else
-    fail "16. Проверьте часовой пояс (Europe/Kyiv), /etc/locale.conf и ~/.config/plasma-localerc" "16"
+    fail "16. Проблемы локали/времени: ${missing_16[*]}" "16"
 fi
 
 echo -e "\n${CYAN}======================================================================${NC}"
@@ -272,18 +289,58 @@ STATUS_FILE="${USER_HOME}/.cache/fedora_verify_last.status"
 run_as_user mkdir -p "${USER_HOME}/.cache" 2>/dev/null || true
 printf '%s/%s|%s\n' "$PASS" "$(( PASS + FAIL ))" "$RUNNING_KVER" > "$STATUS_FILE" 2>/dev/null || true
 if [[ -f "$STATUS_FILE" && "$(id -un)" == "root" ]]; then
-    chown "$TARGET_USER:$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")" "$STATUS_FILE" 2>/dev/null || true
+    chown "$TARGET_USER:$(id -gn "$TARGET_USER")" "$STATUS_FILE" 2>/dev/null || true
 fi
 
-echo -e "${CYAN}  Сводка оборудования:${NC}"
+echo -e "${CYAN}  Сводка оборудования и режимов:${NC}"
+root_fstype="$(findmnt -no FSTYPE / 2>/dev/null || echo 'n/a')"
+root_free="$(df -P -h / 2>/dev/null | awk 'NR==2 {print $4}' || echo 'н/д')"
+echo -e "    • Система/ФС : Ядро ${RUNNING_KVER} | ${root_fstype} (свободно ${root_free})"
+
+# Опрос NVMe (модель и температура через hwmon)
+nvme_model="$(lsblk -d -n -o MODEL,NAME 2>/dev/null | awk '/nvme/ {print $1; exit}' || true)"
+nvme_temp=""
+for h in /sys/class/hwmon/hwmon*; do
+    if [[ -f "$h/name" ]] && grep -qi "nvme" "$h/name" 2>/dev/null; then
+        if [[ -f "$h/temp1_input" ]]; then
+            t_raw="$(cat "$h/temp1_input" 2>/dev/null || echo 0)"
+            [[ "$t_raw" -gt 0 ]] && nvme_temp="$(( t_raw / 1000 ))°C"
+            break
+        fi
+    fi
+done
+echo -e "    • Накопитель : ${nvme_model:-NVMe SSD}${nvme_temp:+ | Температура: +${nvme_temp}}"
+
 if command -v nvidia-smi >/dev/null 2>&1; then
     gpu_line="$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null | head -n 1 || true)"
     [[ -n "$gpu_line" ]] && echo -e "    • Видеокарта : ${gpu_line}${rtd3_line:+ | $rtd3_line}"
 fi
+
 if command -v zramctl >/dev/null 2>&1; then
     zram_line="$(zramctl --noheadings --output NAME,DISKSIZE,DATA,COMPR 2>/dev/null | head -n 1 | awk '{printf "%s: лимит %s (данные %s -> сжато %s)", $1, $2, $3, $4}' || true)"
     [[ -n "$zram_line" ]] && echo -e "    • Память ZRAM: ${zram_line}"
 fi
+
+# Подтверждение отключения энергосбережения Wi-Fi через iw
+if command -v iw >/dev/null 2>&1; then
+    wifi_dev="$(iw dev 2>/dev/null | awk '$1=="Interface" {print $2; exit}' || true)"
+    if [[ -n "$wifi_dev" ]]; then
+        ps_raw="$(iw dev "$wifi_dev" get power_save 2>/dev/null || true)"
+        if grep -qi "off" <<< "$ps_raw"; then
+            echo -e "    • Сеть Wi-Fi : ${wifi_dev} | Энергосбережение: отключено (off)"
+        elif grep -qi "on" <<< "$ps_raw"; then
+            echo -e "    • Сеть Wi-Fi : ${wifi_dev} | Энергосбережение: ${YELLOW}ВКЛЮЧЕНО (powersave on)${NC}"
+        else
+            echo -e "    • Сеть Wi-Fi : ${wifi_dev}"
+        fi
+    fi
+fi
+
+if command -v powerprofilesctl >/dev/null 2>&1; then
+    pp_mode="$(powerprofilesctl get 2>/dev/null || true)"
+    [[ -n "$pp_mode" ]] && echo -e "    • Питание ОС : профиль ${pp_mode}"
+fi
+
 grep -q "^linuwu_sense[[:space:]]" <<< "$LSMOD_OUT" && echo -e "    • Контроллер : модуль linuwu_sense активен (DAMX готов к работе)"
 echo -e "${CYAN}======================================================================${NC}"
 
