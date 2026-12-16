@@ -127,143 +127,166 @@
 
   ```text
   nvgame %command%
+  ```
 
-(Экран при старте чистый; Правый Shift + F12 включает/скрывает оверлей с FPS, температурами и GAMEMODE ON. Для полного отключения MangoHud в конкретной игре: NVGAME_NO_HUD=1 nvgame %command%.)
+  *(Экран при старте чистый; **Правый Shift + F12** включает/скрывает оверлей с FPS, температурами и `GAMEMODE ON`. Для полного отключения MangoHud в конкретной игре: `NVGAME_NO_HUD=1 nvgame %command%`.)*
 
-    Проверка активности GameMode (выполнять при запущенной игре):
-    Fish
+* Проверка активности GameMode (выполнять при запущенной игре):
 
-    gamemoded -s
+  ```fish
+  gamemoded -s
+  ```
 
-    (Ожидаемый ответ: gamemode is active.)
+  *(Ожидаемый ответ: `gamemode is active`.)*
 
-    Проверка загрузки видеокарты NVIDIA и списка запущенных игр:
-    Fish
+* Проверка загрузки видеокарты NVIDIA и списка запущенных игр:
 
-    gpuinfo
+  ```fish
+  gpuinfo
+  ```
 
-    (Алиас для nvidia-smi.)
+  *(Алиас для `nvidia-smi`.)*
 
-2. Управление ноутбуком (Div Acer Manager Max — DAMX)
+### 2. Управление ноутбуком (Div Acer Manager Max — DAMX)
 
-    Запуск графического интерфейса управления кулерами и батареей:
-    Fish
+* Запуск графического интерфейса управления кулерами и батареей:
 
-    DAMX
+  ```fish
+  DAMX
+  ```
 
-    Проверка статуса фоновой службы DAMX, сервиса автопересборки и модуля ядра linuwu_sense:
-    Fish
+* Проверка статуса фоновой службы DAMX, сервиса автопересборки и модуля ядра `linuwu_sense`:
 
-    systemctl status damx-daemon.service linuwu-sense-rebuild.service; lsmod | grep linuwu_sense
+  ```fish
+  systemctl status damx-daemon.service linuwu-sense-rebuild.service; lsmod | grep linuwu_sense
+  ```
 
-    (Примечание: в systemctl list-unit-files для damx-daemon.service в столбце PRESET может отображаться disabled, но при штатной работе служба активна (active (running)). Служба linuwu-sense-rebuild.service имеет тип oneshot без RemainAfterExit=yes, поэтому после успешной отработки на старте системы её статус inactive (dead) является нормой.)
+  *(Примечание: в `systemctl list-unit-files` для `damx-daemon.service` в столбце `PRESET` может отображаться `disabled`, но при штатной работе служба активна (`active (running)`). Служба `linuwu-sense-rebuild.service` имеет тип `oneshot` без `RemainAfterExit=yes`, поэтому после успешной отработки на старте системы её статус `inactive (dead)` является нормой.)*
 
-3. Снимки системы Btrfs (Btrfs Assistant + Snapper)
+### 3. Снимки системы Btrfs (Btrfs Assistant + Snapper)
 
-    Запуск графического интерфейса управления снимками и подразделами Btrfs (через polkit-лаунчер, корректно работает в Wayland-сессии KDE):
-    Fish
+* Запуск графического интерфейса управления снимками и подразделами Btrfs (через polkit-лаунчер, корректно работает в Wayland-сессии KDE):
 
-    btrfs-assistant-launcher
+  ```fish
+  btrfs-assistant-launcher
+  ```
 
-    (Также можно открывать Btrfs Assistant из меню приложений; прямой запуск sudo btrfs-assistant в Wayland может завершаться ошибкой подключения к дисплею.)
+  *(Также можно открывать Btrfs Assistant из меню приложений; прямой запуск `sudo btrfs-assistant` в Wayland может завершаться ошибкой подключения к дисплею.)*
 
-    Просмотр списка созданных снимков в терминале:
-    Fish
+* Просмотр списка созданных снимков в терминале:
 
-    sudo snapper -c root list
+  ```fish
+  sudo snapper -c root list
+  ```
 
-    Создание ручного снимка перед экспериментами:
-    Fish
+* Создание ручного снимка перед экспериментами:
 
-    sudo snapper -c root create -d "Перед настройкой"
+  ```fish
+  sudo snapper -c root create -d "Перед настройкой"
+  ```
 
-    Проверка работы автоснимков DNF5 (выполнять после любого dnf install или dnf upgrade):
-    Fish
+* Проверка работы автоснимков DNF5 (выполнять после любого `dnf install` или `dnf upgrade`):
 
-    sudo snapper -c root list | tail -4
+  ```fish
+  sudo snapper -c root list | tail -4
+  ```
 
-    (Ожидаемо: две новые строки с типом pre и post и описанием dnf transaction.)
+  *(Ожидаемо: две новые строки с типом `pre` и `post` и описанием `dnf transaction`.)*
 
-4. Обслуживание системы, ядро и алиасы Fish
+### 4. Обслуживание системы, ядро и алиасы Fish
 
-    Полное обновление системы (DNF + репозитории + автоснимок Snapper):
-    Fish
+* Полное обновление системы (DNF + репозитории + автоснимок Snapper):
 
-    upd
+  ```fish
+  upd
+  ```
 
-    (Алиас для sudo dnf upgrade -y --refresh.)
+  *(Алиас для `sudo dnf upgrade -y --refresh`.)*
 
-    Очистка неиспользуемых пакетов и кэша DNF:
-    Fish
+* Очистка неиспользуемых пакетов и кэша DNF:
 
-    clean
+  ```fish
+  clean
+  ```
 
-    (Алиас для sudo dnf autoremove -y && sudo dnf clean all.)
+  *(Алиас для `sudo dnf autoremove -y && sudo dnf clean all`.)*
 
-    Проверка упавших системных служб:
-    Fish
+* Проверка упавших системных служб:
 
-    systemctl --failed
+  ```fish
+  systemctl --failed
+  ```
 
-    Проверка совпадения загруженного ядра со старшим установленным:
-    Fish
+* Проверка совпадения загруженного ядра со старшим установленным:
 
-    uname -r && rpm -q kernel-core --last | head -n 1
+  ```fish
+  uname -r && rpm -q kernel-core --last | head -n 1
+  ```
 
-5. Подключение Android-устройств (ADB)
+### 5. Подключение Android-устройств (ADB)
 
-    Проверка подключённого планшета/смартфона по USB (с включённой отладкой по USB):
-    Fish
+* Проверка подключённого планшета/смартфона по USB (с включённой отладкой по USB):
 
-    adb devices
+  ```fish
+  adb devices
+  ```
 
-    Перезагрузка устройства в режим загрузчика (Bootloader / Fastboot):
-    Fish
+* Перезагрузка устройства в режим загрузчика (Bootloader / Fastboot):
 
-    adb reboot bootloader
+  ```fish
+  adb reboot bootloader
+  ```
 
-6. Накопитель NVMe SSD и файловая система Btrfs
+### 6. Накопитель NVMe SSD и файловая система Btrfs
 
-    Проверка параметров монтирования разделов (по умолчанию relatime,compress=zstd:1):
-    Fish
+* Проверка параметров монтирования разделов (по умолчанию `relatime,compress=zstd:1`):
 
-    findmnt -t btrfs -o TARGET,OPTIONS
+  ```fish
+  findmnt -t btrfs -o TARGET,OPTIONS
+  ```
 
-    Ручной запуск очистки блоков SSD (TRIM):
-    Fish
+* Ручной запуск очистки блоков SSD (TRIM):
 
-    sudo fstrim -av
+  ```fish
+  sudo fstrim -av
+  ```
 
-    Проверка занимаемого места системными логами journald (лимит 150 МБ):
-    Fish
+* Проверка занимаемого места системными логами `journald` (лимит 150 МБ):
 
-    journalctl --disk-usage
+  ```fish
+  journalctl --disk-usage
+  ```
 
-7. Сеть и ядерные оптимизации
+### 7. Сеть и ядерные оптимизации
 
-    Проверка сетевого планировщика CAKE и алгоритма BBR:
-    Fish
+* Проверка сетевого планировщика CAKE и алгоритма BBR:
 
-    sysctl net.core.default_qdisc net.ipv4.tcp_congestion_control
+  ```fish
+  sysctl net.core.default_qdisc net.ipv4.tcp_congestion_control
+  ```
 
-    Проверка работы драйвера синхронизации ntsync для Wine/Proton:
-    Fish
+* Проверка работы драйвера синхронизации `ntsync` для Wine/Proton:
 
-    ls -la /dev/ntsync
+  ```fish
+  ls -la /dev/ntsync
+  ```
 
-    Проверка сжатой оперативной памяти ZRAM:
-    Fish
+* Проверка сжатой оперативной памяти ZRAM:
 
-    zramctl
+  ```fish
+  zramctl
+  ```
 
-8. Работа с репозиторием GitHub (Slemen/Fedora)
+### 8. Работа с репозиторием GitHub (`Slemen/Fedora`)
 
-    Быстрый запуск меню установки на чистой системе:
-    Bash
+* Быстрый запуск меню установки на чистой системе:
 
-    curl -fsSL "https://raw.githubusercontent.com/Slemen/Fedora/main/setup.sh?t=$(date +%s)" -o /tmp/setup.sh && bash /tmp/setup.sh
+  ```bash
+  curl -fsSL "https://raw.githubusercontent.com/Slemen/Fedora/main/setup.sh?t=$(date +%s)" -o /tmp/setup.sh && bash /tmp/setup.sh
+  ```
 
-    Отправка обновлений из локальной папки ~/Документы/Fedora на GitHub:
-    Fish
+* Отправка обновлений из локальной папки `~/Документы/Fedora` на GitHub:
 
-    cd ~/Документы/Fedora && git status && git add . && git commit -m "Refactor to setup.sh and verify.sh" && git push origin main
+  ```fish
+  cd ~/Документы/Fedora && git status && git add . && git commit -m "Refactor to setup.sh and verify.sh" && git push origin main
+  ```
