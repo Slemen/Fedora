@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# ==============================================================================
+# ДИАГНОСТИКА НАСТРОЙКИ FEDORA KDE (ACER NITRO V15-51 — 16 ПУНКТОВ)
+# ==============================================================================
+
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+PASS=0
+FAIL=0
+FAILED_ITEMS=()
+
+ok()   { echo -e "${GREEN}[ OK ]${NC} $1"; ((++PASS)); }
+fail() { echo -e "${RED}[FAIL]${NC} $1"; ((++FAIL)); FAILED_ITEMS+=("$2"); }
+
+resolve_target_user() {
+    local candidate="${SUDO_USER:-${USER:-$(id -un)}}"
+    if [[ "$candidate" == "root" ]]; then
+        local login_user; login_user="$(logname 2>/dev/null || true)"
+        [[ -n "$login_user" && "$login_user" != "root" ]] && candidate="$login_user"
+    fi
+    printf '%s' "$candidate"
+}
+
+TARGET_USER="$(resolve_target_user)"
+if [[ "$TARGET_USER" == "root" ]] || ! id "$TARGET_USER" >/dev/null 2>&1; then
+    echo -e "${RED}Ошибка: запустите диагностику от имени обычного пользователя.${NC}" >&2
+    exit 1
+fi
+
+USER_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6)"
+[[ -z "$USER_HOME" || ! -d "$USER_HOME" ]] && { echo -e "${RED}Ошибка домашней папки!${NC}" >&2; exit 1; }
+
+run_as_user() {
+    if [[ "$(id -un)" == "$TARGET_USER" ]]; then "$@"; elif command -v runuser >/dev/null 2>&1; then runuser -u "$TARGET_USER" -- "$@"; else sudo -u "$TARGET_USER" "$@"; fi
+}
+
+if [[ $EUID -ne 0 ]]; then
+    echo -e "${CYAN}Для полной проверки системных конфигураций требуются права администратора.${NC}"
+    sudo -v </dev/tty 2>/dev/null || sudo -v
+fi
+
+echo -e "${CYAN}======================================================================${NC}"
+echo -e "${CYAN}  ДИАГНОСТИКА СИСТЕМЫ FEDORA KDE ДЛЯ ACER NITRO V15-51 (16 ПУНКТОВ)   ${NC}"
+echo -e "${CYAN}======================================================================${NC}\n"
+
+RUNNING_KVER="$(uname -r)"
+LATEST_KVER="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
+if [[ -n "$LATEST_KVER" && "$LATEST_KVER" != "$RUNNING_KVER" ]]; then
+    echo -e "${RED}[!] ВНИМАНИЕ: Система работает на старом ядре (${RUNNING_KVER}), установлено новое (${LATEST_KVER}).${NC}"
+    echo -e "${RED}    Перезагрузите ноутбук, иначе проверки NVIDIA, ntsync, iTCO_wdt и DAMX могут дать FAIL.${NC}\n"
+fi
+
+LSMOD_OUT="$(lsmod 2>/dev/null || true)"
+
+# 1. DNF5 и RPM Fusion
+has_rpmfusion_repo() {
+    dnf repolist --enabled 2>/dev/null | grep -iE 'rpmfusion-(free|nonfree)' >/dev/null && return 0
+    for r in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
+        [[ -f "$r" ]] && grep -qE '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*1([[:space:]]|$)' "$r" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+dnf_cfg_dump="$(dnf5 --dump-main-config 2>/dev/null || dnf --dump-main-config 2>/dev/null || true)"
+dnf_cfg_ok=0
+if [[ -n "$dnf_cfg_dump" ]]; then
+    grep -qiE '^[[:space:]]*defaultyes[[:space:]]*=[[:space:]]*(1|true|yes)[[:space:]]*$' <<< "$dnf_cfg_dump" && \
+    grep -qiE '^[[:space:]]*ip_resolve[[:space:]]*=[[:space:]]*(4|ipv4)[[:space:]]*$' <<< "$dnf_cfg_dump" && \
+    grep -qE '^[[:space:]]*max_parallel_downloads[[:space:]]*=[[:space:]]*5[[:space:]]*$' <<< "$dnf_cfg_dump" && dnf_cfg_ok=1
+fi
+if [[ "$dnf_cfg_ok" -eq 0 ]] && grep -q "^\[main\]" /etc/dnf/dnf.conf 2>/dev/null && \
+   grep -q "defaultyes=True" /etc/dnf/dnf.conf 2>/dev/null && \
+   grep -q "ip_resolve=4" /etc/dnf/dnf.conf 2>/dev/null && \
+   grep -q "max_parallel_downloads=5" /etc/dnf/dnf.conf 2>/dev/null; then
+    dnf_cfg_ok=1
+fi
+[[ "$dnf_cfg_ok" -eq 1 ]] && has_rpmfusion_repo && ok " 1. DNF5 настроен ([main], defaultyes, IPv4, 5 потоков) и репозитории RPM Fusion подключены" || fail " 1. Настройки DNF5 или репозитории RPM Fusion не активны" "1"
+
+# 2. Btrfs Assistant, Snapper (ALLOW_USERS) и автоснимки DNF5
+snapper_user_ok=0
+snapper_cfg_exists=0
+if sudo test -f /etc/snapper/configs/root; then
+    snapper_cfg_exists=1
+    allow_users_val="$(sudo awk -F'"' '/^[[:space:]]*ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || true)"
+    allow_users_arr=()
+    IFS=', ' read -ra allow_users_arr <<< "$allow_users_val" || true
+    for u in "${allow_users_arr[@]}"; do
+        [[ "$u" == "$TARGET_USER" ]] && { snapper_user_ok=1; break; }
+    done
+fi
+
+snapper_hook_ok=0
+if [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions || -f /usr/share/dnf5/libdnf5-plugins/actions.d/snapper.actions ]] && \
+   [[ -x /usr/local/bin/dnf-snapper-pre && -x /usr/local/bin/dnf-snapper-post ]] && \
+   rpm -q libdnf5-plugin-actions >/dev/null 2>&1; then
+    snapper_hook_ok=1
+fi
+
+if command -v btrfs-assistant >/dev/null 2>&1 && [[ "$snapper_cfg_exists" -eq 1 && "$snapper_user_ok" -eq 1 && "$snapper_hook_ok" -eq 1 ]] && systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null; then
+    ok " 2. Btrfs Assistant, Snapper (root + ALLOW_USERS), таймер очистки и рабочий хук DNF5 настроены"
+else
+    fail " 2. Btrfs Assistant, Snapper, ALLOW_USERS, таймер или хук DNF5 не настроены" "2"
+fi
+
+# 3. Графический стек (NVIDIA + Power + intel-media-driver + Vulkan)
+# Читаем RTD3 до вызова nvidia-smi, чтобы не разбудить видеокарту раньше времени
+rtd3_line="$(grep -h "Runtime D3 status:" /proc/driver/nvidia/gpus/*/power 2>/dev/null | head -n 1 | sed 's/^[[:space:]]*//' || true)"
+missing_3=()
+nvidia_ok=0
+if grep -qE '^nvidia(_drm|_modeset)?[[:space:]]' <<< "$LSMOD_OUT"; then
+    nvidia_ok=1
+elif command -v nvidia-smi >/dev/null 2>&1 && (nvidia-smi -L >/dev/null 2>&1 || { sleep 1; nvidia-smi -L >/dev/null 2>&1; }); then
+    nvidia_ok=1
+fi
+[[ "$nvidia_ok" -eq 1 ]] || missing_3+=("модуль nvidia")
+for pkg in xorg-x11-drv-nvidia-power xorg-x11-drv-nvidia-libs.i686 intel-media-driver vulkan-loader vulkan-tools mesa-demos; do
+    rpm -q "$pkg" >/dev/null 2>&1 || missing_3+=("$pkg")
+done
+
+if [[ ${#missing_3[@]} -eq 0 ]]; then
+    ok " 3. Графический стек активен (NVIDIA + Power + 32-bit libs + intel-media-driver + Vulkan)"
+else
+    fail " 3. Отсутствуют компоненты графики: ${missing_3[*]}" "3"
+fi
+
+# 4. ZRAM
+swapon --show 2>/dev/null | grep -q "zram" && ok " 4. Сжатая память ZRAM активна" || fail " 4. ZRAM не активен" "4"
+
+# 5. Сеть CAKE + BBR и Wi-Fi powersave off
+if [[ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)" == "bbr" ]] && \
+   [[ "$(sysctl -n net.core.default_qdisc 2>/dev/null)" == "cake" ]] && \
+   [[ -f /etc/NetworkManager/conf.d/wifi-powersave-off.conf ]]; then
+    ok " 5. Сеть: CAKE + BBR активны, энергосбережение Wi-Fi отключено"
+else
+    fail " 5. Сетевой стек CAKE + BBR или правило Wi-Fi powersave не применены" "5"
+fi
+
+# 6. Ядерные твики памяти и CPU (полная проверка всех 6 параметров)
+if [[ "$(sysctl -n vm.swappiness 2>/dev/null)" == "180" ]] && \
+   [[ "$(sysctl -n vm.max_map_count 2>/dev/null)" == "2147483642" ]] && \
+   [[ "$(sysctl -n vm.vfs_cache_pressure 2>/dev/null)" == "50" ]] && \
+   [[ "$(sysctl -n vm.compaction_proactiveness 2>/dev/null)" == "0" ]] && \
+   [[ "$(sysctl -n kernel.nmi_watchdog 2>/dev/null)" == "0" ]] && \
+   [[ "$(sysctl -n kernel.split_lock_mitigate 2>/dev/null)" == "0" ]]; then
+    ok " 6. Ядерные твики памяти и CPU (все 6 параметров sysctl) применены"
+else
+    fail " 6. Ядерные твики sysctl применены не полностью" "6"
+fi
+
+# 7. NTSYNC
+if [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && grep -q "ntsync" /etc/udev/rules.d/99-gaming-optimizations.rules && \
+   ([[ -f /etc/modules-load.d/ntsync.conf ]] || [[ -f /usr/lib/modules-load.d/ntsync.conf ]]); then
+    if [[ -c /dev/ntsync ]]; then
+        ok " 7. NTSYNC: udev-правила применены, /dev/ntsync доступен"
+    else
+        ok " 7. NTSYNC: настроен (udev + modules-load), /dev/ntsync появится при первом запуске игры"
+    fi
+else
+    fail " 7. NTSYNC настроен не полностью" "7"
+fi
+
+# 8. Лимит логов journald
+[[ -f /etc/systemd/journald.conf.d/99-size-limit.conf ]] && ok " 8. Лимит размера логов systemd-journald (150 МБ) настроен" || fail " 8. Лимит логов journald не применён" "8"
+
+# 9. Кодеки FFmpeg, Bluetooth-аудио и VA-API
+missing_9=()
+command -v ffmpeg >/dev/null 2>&1 || missing_9+=("ffmpeg")
+for pkg in ffmpeg libfreeaptx libldac fdk-aac; do
+    rpm -q "$pkg" >/dev/null 2>&1 || missing_9+=("$pkg")
+done
+(rpm -q libva-nvidia-driver >/dev/null 2>&1 || rpm -q nvidia-vaapi-driver >/dev/null 2>&1) || missing_9+=("libva-nvidia-driver")
+if [[ ${#missing_9[@]} -eq 0 ]]; then
+    ok " 9. Полные кодеки FFmpeg, Bluetooth-кодеки (aptx/ldac/aac) и VA-API NVIDIA установлены"
+else
+    fail " 9. Не установлены: ${missing_9[*]}" "9"
+fi
+
+# 10. PipeWire
+grep -q "default.clock.rate = 48000" "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" 2>/dev/null && \
+    ok "10. Конфигурация PipeWire (48000 Гц) создана" || fail "10. Отсутствует или неверно настроен конфиг PipeWire" "10"
+
+# 11. Игровое окружение, враппер nvgame и утилиты
+missing_11=()
+for b in steam gamemoderun mangohud git kate adb; do
+    command -v "$b" >/dev/null 2>&1 || missing_11+=("$b")
+done
+[[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")
+if [[ -x /usr/local/bin/nvgame ]]; then
+    grep -q 'DXVK_STATE_CACHE_PATH="$HOME/.cache/dxvk"' /usr/local/bin/nvgame 2>/dev/null \
+        || missing_11+=("nvgame: DXVK_STATE_CACHE_PATH")
+    grep -q 'EUID -eq 0' /usr/local/bin/nvgame 2>/dev/null \
+        || missing_11+=("nvgame: нет защиты от root")
+    grep -q 'mangohud' /usr/local/bin/nvgame 2>/dev/null \
+        || missing_11+=("nvgame: нет mangohud")
+fi
+grep -qE '^[[:space:]]*gamemode([[:space:]]|$)' "$USER_HOME/.config/MangoHud/MangoHud.conf" 2>/dev/null \
+    || missing_11+=("MangoHud.conf: нет gamemode")
+if [[ ${#missing_11[@]} -eq 0 ]]; then
+    ok "11. Игровое окружение (Steam, GameMode, MangoHud, nvgame) и утилиты (Git, Kate, ADB) установлены"
+else
+    fail "11. Не найдены/не настроены: ${missing_11[*]}" "11"
+fi
+
+# 12. Блокировка iTCO_wdt
+if grep -q "blacklist iTCO_wdt" /etc/modprobe.d/watchdog.conf 2>/dev/null && \
+   grep -qE '(^|[[:space:]])modprobe\.blacklist=[^[:space:]]*iTCO_wdt' /proc/cmdline 2>/dev/null && \
+   ! grep -q "^iTCO_wdt[[:space:]]" <<< "$LSMOD_OUT"; then
+    ok "12. Аппаратный таймер iTCO_wdt заблокирован (modprobe + GRUB)"
+else
+    fail "12. Модуль iTCO_wdt не заблокирован в GRUB или всё ещё загружен" "12"
+fi
+
+# 13. Терминал Konsole, Fish, Starship и Nano (полная проверка профиля и шрифта)
+FISH_PROFILE="$USER_HOME/.local/share/konsole/Fish.profile"
+if grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null && \
+   [[ -f "$USER_HOME/.local/share/konsole/Newbl1nk.colorscheme" ]] && \
+   [[ -f "$FISH_PROFILE" ]] && \
+   grep -qE "^Font=JetBrainsMono Nerd Font,[0-9]+," "$FISH_PROFILE" 2>/dev/null && \
+   run_as_user fc-list : family 2>/dev/null | grep -qi "JetBrainsMono Nerd Font" && \
+   command -v fish >/dev/null 2>&1 && \
+   command -v starship >/dev/null 2>&1 && \
+   [[ -f "$USER_HOME/.nanorc" ]]; then
+    ok "13. Терминал: Konsole (Fish + Newbl1nk + Nerd Font), Starship и Nano настроены"
+else
+    fail "13. Настройка Konsole, Fish, Starship или Nano не завершена" "13"
+fi
+
+# 14. DAMX и linuwu_sense
+if (command -v DAMX >/dev/null 2>&1 || [[ -x /usr/bin/DAMX ]]) && \
+   grep -q "^linuwu_sense[[:space:]]" <<< "$LSMOD_OUT" && \
+   [[ -d /usr/src/linuwu-sense ]] && \
+   systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null; then
+    ok "14. Div Acer Manager Max (DAMX), linuwu_sense и автопересборка на новом ядре активны"
+else
+    fail "14. DAMX, модуль linuwu_sense или служба автопересборки не активны" "14"
+fi
+
+# 15. Службы systemd
+FAILED_UNITS=$(systemctl --failed --no-legend 2>/dev/null | grep -c . || true)
+[[ "$FAILED_UNITS" -eq 0 ]] && ok "15. Упавшие системные службы systemd отсутствуют" || fail "15. Обнаружены упавшие службы systemd ($FAILED_UNITS шт.)" "15"
+
+# 16. Локаль и часовой пояс Europe/Kyiv
+CURRENT_TZ="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
+if [[ "$CURRENT_TZ" == "Europe/Kyiv" ]] && \
+   grep -qiE '^LANG="?ru_RU\.utf-?8"?$' /etc/locale.conf 2>/dev/null && \
+   grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' /etc/locale.conf 2>/dev/null && \
+   (! grep -q "^LC_TIME=" /etc/locale.conf 2>/dev/null || grep -qiE '^LC_TIME="?ru_RU\.utf-?8"?$' /etc/locale.conf 2>/dev/null) && \
+   grep -qiE '^LANG="?ru_RU\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
+   grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null && \
+   (! grep -q "^LC_TIME=" "$USER_HOME/.config/plasma-localerc" 2>/dev/null || grep -qiE '^LC_TIME="?ru_RU\.utf-?8"?$' "$USER_HOME/.config/plasma-localerc" 2>/dev/null); then
+    ok "16. Локаль (ru_RU интерфейс и время, uk_UA форматы) и часовой пояс Europe/Kyiv настроены"
+else
+    fail "16. Проверьте часовой пояс (Europe/Kyiv), /etc/locale.conf и ~/.config/plasma-localerc" "16"
+fi
+
+echo -e "\n${CYAN}======================================================================${NC}"
+echo -e "  ИТОГ ПРОВЕРКИ: ${GREEN}УСПЕШНО: ${PASS}${NC} | ${RED}ОШИБОК: ${FAIL}${NC}"
+if [[ "$FAIL" -eq 0 ]]; then
+    echo -e "  ${GREEN}Все проверки пройдены! Система полностью настроена.${NC}"
+else
+    failed_list_str="$(printf ', %s' "${FAILED_ITEMS[@]}")"
+    echo -e "  ${RED}Проваленные пункты: № ${failed_list_str:2}.${NC}"
+fi
+echo -e "${CYAN}======================================================================${NC}"
+
+STATUS_FILE="${USER_HOME}/.cache/fedora_verify_last.status"
+run_as_user mkdir -p "${USER_HOME}/.cache" 2>/dev/null || true
+printf '%s/%s|%s\n' "$PASS" "$(( PASS + FAIL ))" "$RUNNING_KVER" > "$STATUS_FILE" 2>/dev/null || true
+if [[ -f "$STATUS_FILE" && "$(id -un)" == "root" ]]; then
+    chown "$TARGET_USER:$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")" "$STATUS_FILE" 2>/dev/null || true
+fi
+
+echo -e "${CYAN}  Сводка оборудования:${NC}"
+if command -v nvidia-smi >/dev/null 2>&1; then
+    gpu_line="$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null | head -n 1 || true)"
+    [[ -n "$gpu_line" ]] && echo -e "    • Видеокарта : ${gpu_line}${rtd3_line:+ | $rtd3_line}"
+fi
+if command -v zramctl >/dev/null 2>&1; then
+    zram_line="$(zramctl --noheadings --output NAME,DISKSIZE,DATA,COMPR 2>/dev/null | head -n 1 | awk '{printf "%s: лимит %s (данные %s -> сжато %s)", $1, $2, $3, $4}' || true)"
+    [[ -n "$zram_line" ]] && echo -e "    • Память ZRAM: ${zram_line}"
+fi
+grep -q "^linuwu_sense[[:space:]]" <<< "$LSMOD_OUT" && echo -e "    • Контроллер : модуль linuwu_sense активен (DAMX готов к работе)"
+echo -e "${CYAN}======================================================================${NC}"
+
+[[ $FAIL -eq 0 ]]
