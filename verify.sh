@@ -16,7 +16,7 @@ FAIL=0
 FAILED_ITEMS=()
 
 ok()   { echo -e "${GREEN}[ OK ]${NC} $1"; ((++PASS)); }
-fail() { echo -e "${RED}[FAIL]${NC} $1"; ((++FAIL)); FAILED_ITEMS+=("$2"); }
+fail() { echo -e "${RED}[FAIL]${NC} $1"; ((++FAIL)); FAILED_ITEMS+=("${2:-?}"); }
 
 resolve_target_user() {
     local candidate="${SUDO_USER:-${USER:-$(id -un)}}"
@@ -48,6 +48,15 @@ fi
 echo -e "${CYAN}======================================================================${NC}"
 echo -e "${CYAN}  ДИАГНОСТИКА СИСТЕМЫ FEDORA KDE ДЛЯ ACER NITRO V15-51 (16 ПУНКТОВ)   ${NC}"
 echo -e "${CYAN}======================================================================${NC}\n"
+
+# Проверка Secure Boot в начале диагностики
+if command -v mokutil >/dev/null 2>&1; then
+    if mokutil --sb-state 2>/dev/null | grep -qi "enabled"; then
+        echo -e "${RED}[!] ВНИМАНИЕ: В BIOS/UEFI включён Secure Boot!${NC}"
+        echo -e "${RED}    Модули nvidia и linuwu_sense не загрузятся без MOK-подписи.${NC}"
+        echo -e "${RED}    Отключите Secure Boot в настройках BIOS/UEFI ноутбука.${NC}\n"
+    fi
+fi
 
 RUNNING_KVER="$(uname -r)"
 LATEST_KVER="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -96,7 +105,7 @@ if sudo test -f /etc/snapper/configs/root; then
 fi
 
 snapper_hook_ok=0
-if [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions || -f /usr/share/dnf5/libdnf5-plugins/actions.d/snapper.actions ]] && \
+if [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]] && \
    [[ -x /usr/local/bin/dnf-snapper-pre && -x /usr/local/bin/dnf-snapper-post ]] && \
    rpm -q libdnf5-plugin-actions >/dev/null 2>&1; then
     snapper_hook_ok=1
@@ -297,8 +306,7 @@ root_fstype="$(findmnt -no FSTYPE / 2>/dev/null || echo 'n/a')"
 root_free="$(df -P -h / 2>/dev/null | awk 'NR==2 {print $4}' || echo 'н/д')"
 echo -e "    • Система/ФС : Ядро ${RUNNING_KVER} | ${root_fstype} (свободно ${root_free})"
 
-# Опрос NVMe (модель и температура через hwmon)
-nvme_model="$(lsblk -d -n -o MODEL,NAME 2>/dev/null | awk '/nvme/ {print $1; exit}' || true)"
+nvme_model="$(lsblk -d -n -o NAME,MODEL 2>/dev/null | awk '/^nvme/ {$1=""; sub(/^[[:space:]]+/, ""); print; exit}' || true)"
 nvme_temp=""
 for h in /sys/class/hwmon/hwmon*; do
     if [[ -f "$h/name" ]] && grep -qi "nvme" "$h/name" 2>/dev/null; then
@@ -321,7 +329,6 @@ if command -v zramctl >/dev/null 2>&1; then
     [[ -n "$zram_line" ]] && echo -e "    • Память ZRAM: ${zram_line}"
 fi
 
-# Подтверждение отключения энергосбережения Wi-Fi через iw
 if command -v iw >/dev/null 2>&1; then
     wifi_dev="$(iw dev 2>/dev/null | awk '$1=="Interface" {print $2; exit}' || true)"
     if [[ -n "$wifi_dev" ]]; then
@@ -339,6 +346,14 @@ fi
 if command -v powerprofilesctl >/dev/null 2>&1; then
     pp_mode="$(powerprofilesctl get 2>/dev/null || true)"
     [[ -n "$pp_mode" ]] && echo -e "    • Питание ОС : профиль ${pp_mode}"
+fi
+
+if command -v mokutil >/dev/null 2>&1; then
+    if mokutil --sb-state 2>/dev/null | grep -qi "enabled"; then
+        echo -e "    • Безопасность: Secure Boot ${RED}ВКЛЮЧЁН [!]${NC}"
+    else
+        echo -e "    • Безопасность: Secure Boot отключён (OK)"
+    fi
 fi
 
 grep -q "^linuwu_sense[[:space:]]" <<< "$LSMOD_OUT" && echo -e "    • Контроллер : модуль linuwu_sense активен (DAMX готов к работе)"

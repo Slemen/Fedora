@@ -99,11 +99,26 @@ wait_for_dnf_lock() {
 }
 
 check_network() {
-    local fed_rel; fed_rel="$(rpm -E %fedora 2>/dev/null || echo 43)"
-    if ! curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${fed_rel}&arch=x86_64" >/dev/null 2>&1 && \
-       ! ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
-        echo -e "${RED}Ошибка: нет подключения к интернету.${NC}" >&2
-        return 1
+    local fed_rel attempt
+    fed_rel="$(rpm -E %fedora 2>/dev/null || echo 43)"
+    for attempt in 1 2 3; do
+        if curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${fed_rel}&arch=x86_64" >/dev/null 2>&1 || \
+           ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
+            return 0
+        fi
+        [[ $attempt -lt 3 ]] && sleep 3
+    done
+    echo -e "${RED}Ошибка: нет подключения к интернету.${NC}" >&2
+    return 1
+}
+
+check_secure_boot() {
+    if command -v mokutil >/dev/null 2>&1; then
+        if mokutil --sb-state 2>/dev/null | grep -qi "enabled"; then
+            echo -e "${YELLOW}[!] ВНИМАНИЕ: В BIOS/UEFI включён Secure Boot!${NC}"
+            echo -e "${YELLOW}    Сторонние модули ядра (nvidia и linuwu_sense) не смогут загрузиться без подписи.${NC}"
+            echo -e "${YELLOW}    Рекомендуется отключить Secure Boot в настройках BIOS/UEFI.${NC}\n"
+        fi
     fi
 }
 
@@ -148,7 +163,7 @@ ensure_local_repo() {
     local repo_target="${docs_base}/Fedora"
     if [[ ! -d "$repo_target" && ! -d "$USER_HOME/Fedora" ]]; then
         run_as_user mkdir -p "$docs_base"
-        if run_as_user env GIT_TERMINAL_PROMPT=0 timeout 30 git clone https://github.com/Slemen/Fedora.git "$repo_target" >/dev/null 2>&1; then
+        if run_as_user env GIT_TERMINAL_PROMPT=0 timeout 30 git clone --depth=1 https://github.com/Slemen/Fedora.git "$repo_target" >/dev/null 2>&1; then
             echo -e "${CYAN}[i] Локальная копия скриптов сохранена в ${repo_target}.${NC}"
         else
             echo -e "${YELLOW}[!] Не удалось клонировать репозиторий в ${repo_target} (продолжаем без локальной копии).${NC}"
@@ -212,36 +227,26 @@ get_snapper_info() {
     printf 'активен'
 }
 
+notify_reboot_required() {
+    local msg="${1:-Для применения изменений требуется перезагрузка ноутбука.}"
+    echo -e "\n${YELLOW}======================================================================${NC}"
+    echo -e "${YELLOW}  [!] ${msg}${NC}"
+    echo -e "${YELLOW}      Перезагрузитесь через меню KDE (Пуск) или пункт 6 этого меню.${NC}"
+    echo -e "${YELLOW}======================================================================${NC}"
+    read -rp "Нажмите Enter для возврата в меню..." </dev/tty || true
+}
+
 graceful_reboot() {
     local target_uid; target_uid="$(id -u "$TARGET_USER" 2>/dev/null || true)"
     if [[ -n "$target_uid" && -S "/run/user/${target_uid}/bus" ]] && command -v qdbus6 >/dev/null 2>&1; then
         local dbus_addr="unix:path=/run/user/${target_uid}/bus"
-        run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
-            qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1 && sleep 20 || true
+        if run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="$dbus_addr" \
+            qdbus6 org.kde.Shutdown /Shutdown logoutAndReboot >/dev/null 2>&1; then
+            echo -e "${GREEN}Команда мягкой перезагрузки отправлена в KDE Plasma...${NC}"
+            exit 0
+        fi
     fi
     systemctl reboot --no-ask-password 2>/dev/null || sudo reboot
-}
-
-is_no_answer() {
-    local a="${1//[[:space:]]/}"
-    case "$a" in [Nn]|[Nn][Oo]|н|Н|нет|Нет|НЕТ) return 0 ;; *) return 1 ;; esac
-}
-
-prompt_reboot_timer() {
-    local timeout=15 reply="" discard=""
-    read -t 0.1 -n 4096 discard </dev/tty 2>/dev/null || true
-    echo -e "\n${YELLOW}Перезагрузить ноутбук сейчас? [Y/n] (автоперезагрузка через ${timeout} сек, N для отмены): ${NC}"
-    if read -t "$timeout" -r reply </dev/tty 2>/dev/null; then
-        if is_no_answer "$reply"; then
-            echo -e "${CYAN}Автоперезагрузка отменена. Выполните её вручную позже через меню.${NC}"
-            read -rp "Нажмите Enter для возврата в меню..." </dev/tty || true
-            return 0
-        fi
-    else
-        echo ""
-    fi
-    echo -e "${GREEN}Выполняется перезагрузка...${NC}"
-    graceful_reboot
 }
 
 # --- 3. ХЕЛПЕРЫ СИСТЕМЫ И ДРАЙВЕРОВ ---
@@ -265,17 +270,17 @@ has_nvidia_ko_for_kver() {
 find_akmod_fail_log() {
     local kver="$1"
     [[ -d /var/cache/akmods ]] || return 0
-    find /var/cache/akmods -maxdepth 3 -type f -mmin -10 \( -name "*nvidia*${kver}*fail*" -o -name "nitro-build-${kver}.log" \) 2>/dev/null | head -n 1 || true
+    find /var/cache/akmods -maxdepth 3 -type f -mmin -15 \( -path "*nvidia*${kver}*fail*" -o -name "nitro-build-${kver}.log" \) 2>/dev/null | head -n 1 || true
 }
 
 wait_nvidia_akmod() {
-    local max_wait=300 elapsed=0 bar_width=24
+    local max_wait=120 elapsed=0
     local running_kver latest_kver target_kver
     running_kver="$(uname -r)"
     latest_kver="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
     target_kver="${latest_kver:-$running_kver}"
 
-    sleep 5
+    sleep 3
     local initial_busy=0 initial_built=0
     pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1 && initial_busy=1
     (rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver") && initial_built=1
@@ -285,6 +290,9 @@ wait_nvidia_akmod() {
         sudo sh -c 'akmods --kernels "$1" >"$2" 2>&1' _ "$target_kver" "/var/cache/akmods/nitro-build-${target_kver}.log" &
     fi
 
+    local spin_chars=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local spin_len=${#spin_chars[@]}
+
     while [[ $elapsed -lt $max_wait ]]; do
         local busy=0 built=0 fail_logs=""
         pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1 && busy=1
@@ -292,34 +300,31 @@ wait_nvidia_akmod() {
         fail_logs="$(find_akmod_fail_log "$target_kver")"
 
         if [[ $built -eq 0 && -n "$fail_logs" && $busy -eq 0 ]]; then
-            printf "\r${RED}[!] Ошибка сборки akmods. Хвост %s:\033[K${NC}\n" "$fail_logs"
+            printf "\r  ${RED}✗ Ошибка сборки akmods. Хвост %s:\033[K${NC}\n" "$fail_logs"
             tail -n 15 "$fail_logs" 2>/dev/null || true
             return 1
         fi
-        if [[ $built -eq 0 && $busy -eq 0 && $elapsed -ge 20 ]]; then
-            printf "\r${RED}[!] Сборка akmods завершилась, но модуль NVIDIA для ядра %s не найден.\033[K${NC}\n" "$target_kver"
+        if [[ $built -eq 0 && $busy -eq 0 && $elapsed -ge 15 ]]; then
+            printf "\r  ${RED}✗ Сборка akmods завершилась, но модуль NVIDIA для ядра %s не найден.\033[K${NC}\n" "$target_kver"
             return 1
         fi
-        if [[ $built -eq 1 && $busy -eq 0 && $elapsed -ge 6 ]]; then
-            printf "\r${GREEN}[✓] Модуль NVIDIA для ядра %s собран (%s сек).\033[K${NC}\n" "$target_kver" "$elapsed"
+        if [[ $built -eq 1 && $busy -eq 0 && $elapsed -ge 5 ]]; then
+            printf "\r  ${GREEN}✔${NC} Модуль NVIDIA для ядра %s успешно собран за %s сек.\033[K${NC}\n" "$target_kver" "$elapsed"
             return 0
         fi
 
-        local filled=$(( elapsed * bar_width / max_wait ))
-        [[ $filled -gt $bar_width ]] && filled=$bar_width
-        local empty=$(( bar_width - filled ))
-        local bar="$(repeat_char '#' "$filled")$(repeat_char '-' "$(( bar_width - filled ))")"
-        printf "\r${CYAN}[%s] %3d/%3dс — сборка akmods (%s)\033[K${NC}" "$bar" "$elapsed" "$max_wait" "$target_kver"
-        sleep 2
-        elapsed=$(( elapsed + 2 ))
+        local sp_icon="${spin_chars[$(( elapsed % spin_len ))]}"
+        printf "\r  ${CYAN}%s${NC} Сборка модуля NVIDIA (%s) — ${YELLOW}%dс${NC} / макс. %dс\033[K" "$sp_icon" "$target_kver" "$elapsed" "$max_wait"
+        sleep 1
+        ((++elapsed))
     done
 
     if rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver"; then
-        printf "\r${GREEN}[✓] Модуль NVIDIA для ядра %s собран (%s сек).\033[K${NC}\n" "$target_kver" "$elapsed"
+        printf "\r  ${GREEN}✔${NC} Модуль NVIDIA для ядра %s собран за %s сек.\033[K${NC}\n" "$target_kver" "$elapsed"
         return 0
     fi
 
-    printf "\r${RED}[!] Таймаут (%d сек): модуль NVIDIA для ядра %s не собран. Проверьте /var/cache/akmods/.\033[K${NC}\n" "$max_wait" "$target_kver" >&2
+    printf "\r  ${RED}✗ Превышен таймаут (%d сек): модуль NVIDIA для ядра %s не собран. Проверьте /var/cache/akmods/.\033[K${NC}\n" "$max_wait" "$target_kver" >&2
     return 1
 }
 
@@ -410,6 +415,7 @@ step_1_base_and_nvidia() {
     echo -e "${CYAN}======================================================================${NC}"
     echo -e "${CYAN}  ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, NVIDIA И ТВИКИ (ACER NITRO V15-51)       ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
+    check_secure_boot
     check_network
     local free_mb; free_mb=$(df -P -BM / | awk 'NR==2{gsub("M","",$4); print $4}')
     if [[ "${free_mb:-0}" -lt 3072 ]]; then
@@ -422,23 +428,16 @@ step_1_base_and_nvidia() {
     init_sudo_keepalive
     local start_ts=$SECONDS
 
-    echo -e "\n${YELLOW}[1/8] Настройка DNF5 ([main], defaultyes, IPv4, 5 потоков) и зеркал (de)...${NC}"
+    echo -e "\n${YELLOW}[1/8] Настройка DNF5 ([main], defaultyes, IPv4, 5 потоков)...${NC}"
     sudo dnf5 config-manager setopt defaultyes=True ip_resolve=4 max_parallel_downloads=5
-    sudo dnf5 config-manager setopt "fedora.metalink=https://mirrors.fedoraproject.org/metalink?repo=fedora-\$releasever&arch=\$basearch&country=de" 2>/dev/null || true
-    sudo dnf5 config-manager setopt "updates.metalink=https://mirrors.fedoraproject.org/metalink?repo=updates-released-f\$releasever&arch=\$basearch&country=de" 2>/dev/null || true
-    sudo dnf clean all >/dev/null 2>&1 || true
 
-    echo -e "\n${YELLOW}[2/8] Подключение RPM Fusion (Free и Nonfree, зеркала de)...${NC}"
+    echo -e "\n${YELLOW}[2/8] Подключение RPM Fusion (Free и Nonfree)...${NC}"
     local fedora_ver; fedora_ver=$(rpm -E %fedora)
     sudo dnf install -y \
         "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${fedora_ver}.noarch.rpm" \
         "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${fedora_ver}.noarch.rpm"
     sudo dnf install -y rpmfusion-free-appstream-data rpmfusion-nonfree-appstream-data || true
     sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1 || true
-
-    # Перенаправляем RPM Fusion на стабильные немецкие сервера, исключая таймауты и сбои
-    sudo sed -i -E '/country=de/!s|(metalink=https?://[^[:space:]]*arch=\$basearch)|\1\&country=de|g' /etc/yum.repos.d/rpmfusion*.repo 2>/dev/null || true
-    sudo dnf clean metadata >/dev/null 2>&1 || true
 
     echo -e "\n${YELLOW}[3/8] Локаль, часовой пояс, обновление и Snapper...${NC}"
     configure_locale_and_timezone
@@ -684,7 +683,7 @@ export PROTON_ENABLE_NVAPI=1
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" "$DXVK_STATE_CACHE_PATH" 2>/dev/null || true
 
 if [[ "${NVGAME_NO_HUD:-0}" != "1" ]] && command -v mangohud >/dev/null 2>&1; then
-    if command -v gamemoderun >/dev/null 2>&1; then exec mangohud gamemoderun "$@"; else exec mangohud "$@"; fi
+    if command -v gamemoderun >/dev/null 2>&1; then exec gamemoderun mangohud "$@"; else exec mangohud "$@"; fi
 elif command -v gamemoderun >/dev/null 2>&1; then
     exec gamemoderun "$@"
 else
@@ -697,7 +696,7 @@ EOF
     echo -e "\n${YELLOW}[4/5] Starship, шрифт JetBrainsMono Nerd Font, Fish и Konsole...${NC}"
     if ! command -v starship >/dev/null 2>&1; then
         TMP_TAR="$(mktemp --suffix=.tar.gz)"
-        curl -fL --progress-bar --max-time 180 "https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP_TAR"
+        curl -fL --progress-bar --connect-timeout 10 --max-time 180 --retry 2 --retry-delay 2 "https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-gnu.tar.gz" -o "$TMP_TAR"
         tar -tzf "$TMP_TAR" >/dev/null
         sudo tar -xzf "$TMP_TAR" -C /usr/local/bin starship
         sudo chmod 0755 /usr/local/bin/starship
@@ -709,7 +708,7 @@ EOF
     run_as_user mkdir -p "$font_dir"
     if ! run_as_user fc-list : family 2>/dev/null | grep -i "JetBrainsMono Nerd Font" >/dev/null; then
         TMP_ZIP="$(mktemp --suffix=.zip)"
-        curl -fL --progress-bar --max-time 180 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o "$TMP_ZIP"
+        curl -fL --progress-bar --connect-timeout 10 --max-time 180 --retry 2 --retry-delay 2 "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" -o "$TMP_ZIP"
         unzip -t "$TMP_ZIP" >/dev/null
         chmod 0644 "$TMP_ZIP"
         run_as_user unzip -qo -j "$TMP_ZIP" "*.ttf" "*.otf" -d "$font_dir" 2>/dev/null || run_as_user unzip -qo -j "$TMP_ZIP" "*.ttf" -d "$font_dir" 2>/dev/null || true
@@ -921,7 +920,7 @@ step_3_damx() {
         if [[ -n "$download_url" ]]; then
             local cand_file="${docs_dir}/$(basename "$download_url")"
             run_as_user mkdir -p "$docs_dir"
-            if run_as_user curl -fL --progress-bar "$download_url" -o "$cand_file" && tar -tJf "$cand_file" >/dev/null 2>&1; then
+            if run_as_user curl -fL --progress-bar --connect-timeout 10 --max-time 180 --retry 2 --retry-delay 2 "$download_url" -o "$cand_file" && tar -tJf "$cand_file" >/dev/null 2>&1; then
                 local_archive="$cand_file"
             else
                 rm -f "$cand_file"
@@ -1089,7 +1088,7 @@ step_1_and_2() {
         echo -e "\n${YELLOW}[!] На Этапе 1 установлено новое ядро (${latest_kver}, текущее: ${running_kver}).${NC}"
         echo -e "${YELLOW}    Этап 2 не запускается до перезагрузки в новое ядро.${NC}"
         echo -e "${YELLOW}    Совет: после перезагрузки сделайте эталонный снимок Snapper перед Этапом 2.${NC}"
-        prompt_reboot_timer
+        notify_reboot_required "Установлено новое ядро. Перезагрузитесь, сделайте снимок Snapper и запустите Этап 2."
         return 0
     fi
 
@@ -1098,9 +1097,9 @@ step_1_and_2() {
     echo -e "${CYAN}----------------------------------------------------------------------${NC}"
     step_2_software_and_env
     echo -e "\n${GREEN}======================================================================${NC}"
-    echo -e "${GREEN}  ЭТАПЫ 1 И 2 ЗАВЕРШЕНЫ! Необходима перезагрузка системы.             ${NC}"
+    echo -e "${GREEN}  ЭТАПЫ 1 И 2 ЗАВЕРШЕНЫ!                                              ${NC}"
     echo -e "${GREEN}======================================================================${NC}"
-    prompt_reboot_timer
+    notify_reboot_required "Этапы 1 и 2 завершены. Перезагрузите ноутбук для применения всех изменений."
 }
 
 run_verify() {
@@ -1121,7 +1120,7 @@ run_verify() {
     else
         echo -e "${CYAN}[i] Локальный verify.sh не найден. Загрузка с GitHub...${NC}"
         local tmp_v; tmp_v="$(mktemp /tmp/verify.XXXXXX.sh)"
-        if curl -fsSL --connect-timeout 10 --max-time 30 "https://raw.githubusercontent.com/Slemen/Fedora/main/verify.sh?t=$(date +%s)" -o "$tmp_v"; then
+        if curl -fsSL --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 2 "https://raw.githubusercontent.com/Slemen/Fedora/main/verify.sh?t=$(date +%s)" -o "$tmp_v"; then
             bash "$tmp_v" || true
         else
             echo -e "${RED}Ошибка: не удалось загрузить verify.sh с GitHub!${NC}" >&2
@@ -1133,9 +1132,9 @@ run_verify() {
 # --- 5. ДИСПЕТЧЕР ИЗОЛИРОВАННОГО ЗАПУСКА (СОХРАНЯЕТ set -e) ---
 
 case "${1:-}" in
-    --step1)   step_1_base_and_nvidia; prompt_reboot_timer; exit 0 ;;
-    --step2)   step_2_software_and_env; prompt_reboot_timer; exit 0 ;;
-    --step3)   step_3_damx; prompt_reboot_timer; exit 0 ;;
+    --step1)   step_1_base_and_nvidia; notify_reboot_required "Этап 1 завершён. Перезагрузите ноутбук для загрузки нового ядра и драйвера NVIDIA."; exit 0 ;;
+    --step2)   step_2_software_and_env; notify_reboot_required "Этап 2 завершён. Перезагрузите ноутбук для применения Fish, PipeWire и окружения."; exit 0 ;;
+    --step3)   step_3_damx; notify_reboot_required "Этап 3 завершён. Перезагрузите ноутбук для активации модуля linuwu_sense и DAMX."; exit 0 ;;
     --step1-2) step_1_and_2; exit 0 ;;
 esac
 
@@ -1164,7 +1163,12 @@ while true; do
     fi
 
     s2_ok=0
-    [[ -x /usr/local/bin/nvgame && -f "$USER_HOME/.config/fish/config.fish" && -f "$USER_HOME/.config/starship.toml" ]] && s2_ok=1
+    if [[ -x /usr/local/bin/nvgame ]] && \
+       command -v fish steam gamemoderun mangohud >/dev/null 2>&1 && \
+       [[ -f "$USER_HOME/.config/fish/config.fish" ]] && \
+       [[ -f "$USER_HOME/.config/starship.toml" ]]; then
+        s2_ok=1
+    fi
     S2="[ ]"
     if [[ $s2_ok -eq 1 ]]; then
         [[ "$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f7)" == "/usr/bin/fish" ]] && S2="${GREEN}[✓]${NC}" || S2="${YELLOW}[↻]${NC}"
@@ -1205,7 +1209,6 @@ while true; do
         S5="${YELLOW}[↻]${NC}"
     fi
 
-    # Подсчёт общего прогресса (4 этапа)
     done_count=0
     [[ "$S1" == *"✓"* ]] && ((++done_count))
     [[ "$S2" == *"✓"* ]] && ((++done_count))
@@ -1220,13 +1223,13 @@ while true; do
     kver_clean="${running_kver%.x86_64}"
     [[ "$running_kver" == "$latest_kver" ]] && kernel_info="Ядро ${kver_clean} ${GREEN}(OK)${NC}" || kernel_info="Ядро ${kver_clean} ${RED}[!] ждёт ребут${NC}"
 
-    echo -e "${CYAN}=================================================================================${NC}"
+    echo -e "${CYAN}==========================================================================${NC}"
     echo -e "  ${GREEN}ACER NITRO V15-51${NC}  •  ${CYAN}FEDORA ${fedora_rel} KDE${NC}"
-    echo -e "${CYAN}=================================================================================${NC}"
+    echo -e "${CYAN}==========================================================================${NC}"
     echo -e "  Система : ${kernel_info} • Диск: ${free_root} • Питание: ${power_info}"
     echo -e "  Железо  : ${gpu_status} • ${damx_status} • Снимок: ${snap_info}"
-    echo -e "  Прогресс: [${prog_bar}] ${done_count} из 4 этапов выполнено • Время работы: ${sys_uptime}"
-    echo -e "${CYAN}---------------------------------------------------------------------------------${NC}"
+    echo -e "  Прогресс: [${prog_bar}] ${done_count} из 4 этапов • Время работы: ${sys_uptime}"
+    echo -e "${CYAN}--------------------------------------------------------------------------${NC}"
     echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: Базовая система, Snapper, NVIDIA, Wi-Fi"
     echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, MangoHud, nvgame"
     echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Div Acer Manager Max (DAMX — кулеры и батарея)"
@@ -1235,10 +1238,10 @@ while true; do
     echo -e "  ${YELLOW}5)${NC} ${S5} Режим «База + Софт» (Этапы 1+2 подряд)"
     echo -e "  ${YELLOW}6)${NC}     Перезагрузить ноутбук"
     echo -e "  ${RED}0)${NC}     Выход"
-    echo -e "${CYAN}---------------------------------------------------------------------------------${NC}"
+    echo -e "${CYAN}--------------------------------------------------------------------------${NC}"
     echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[!]${NC} замечания   ${YELLOW}[↻]${NC} нужен ребут   [ ] не выполнено"
     echo -e "  Хоткеи : RShift+F12 (MangoHud) • nvgame %command% (Steam) • upd (обновление)"
-    echo -e "${CYAN}=================================================================================${NC}"
+    echo -e "${CYAN}==========================================================================${NC}"
     read -rp "  Выберите действие [0-6]: " choice </dev/tty || exit 0
     choice="${choice//[[:space:]]/}"
 
