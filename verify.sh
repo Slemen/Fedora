@@ -69,7 +69,7 @@ LSMOD_OUT="$(lsmod 2>/dev/null || true)"
 
 # 1. DNF5 и RPM Fusion
 has_rpmfusion_repo() {
-    dnf repolist --enabled 2>/dev/null | grep -iE 'rpmfusion-(free|nonfree)' >/dev/null && return 0
+    { dnf5 repolist --enabled 2>/dev/null || dnf repolist --enabled 2>/dev/null || true; } | grep -iE 'rpmfusion-(free|nonfree)' >/dev/null && return 0
     for r in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
         [[ -f "$r" ]] && grep -qE '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*1([[:space:]]|$)' "$r" 2>/dev/null && return 0
     done
@@ -118,7 +118,17 @@ else
 fi
 
 # 3. Графический стек (NVIDIA + Power + intel-media-driver + Vulkan)
+# Читаем состояние сна и RTD3 строго до вызова nvidia-smi
 rtd3_line="$(grep -h "Runtime D3 status:" /proc/driver/nvidia/gpus/*/power 2>/dev/null | head -n 1 | sed 's/^[[:space:]]*//' || true)"
+rtd3_runtime=""
+for d in /sys/bus/pci/devices/*; do
+    if [[ -f "$d/vendor" && "$(cat "$d/vendor" 2>/dev/null)" == "0x10de" ]] && \
+       [[ -f "$d/class" ]] && grep -qE '^0x030(000|200)$' "$d/class" 2>/dev/null; then
+        rtd3_runtime="$(cat "$d/power/runtime_status" 2>/dev/null || true)"
+        break
+    fi
+done
+
 missing_3=()
 nvidia_ok=0
 if grep -qE '^nvidia(_drm|_modeset)?[[:space:]]' <<< "$LSMOD_OUT"; then
@@ -205,13 +215,15 @@ grep -q "default.clock.rate = 48000" "$USER_HOME/.config/pipewire/pipewire.conf.
 
 # 11. Игровое окружение, враппер nvgame и утилиты
 missing_11=()
-for b in steam gamemoderun mangohud git kate adb; do
+for b in steam gamemoderun mangohud nvtop btop git kate adb; do
     command -v "$b" >/dev/null 2>&1 || missing_11+=("$b")
 done
 [[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")
 if [[ -x /usr/local/bin/nvgame ]]; then
     grep -q 'DXVK_STATE_CACHE_PATH="$HOME/.cache/dxvk"' /usr/local/bin/nvgame 2>/dev/null \
         || missing_11+=("nvgame: DXVK_STATE_CACHE_PATH")
+    grep -q 'MESA_SHADER_CACHE_MAX_SIZE=10G' /usr/local/bin/nvgame 2>/dev/null \
+        || missing_11+=("nvgame: MESA_SHADER_CACHE_MAX_SIZE")
     grep -q 'EUID -eq 0' /usr/local/bin/nvgame 2>/dev/null \
         || missing_11+=("nvgame: нет защиты от root")
     grep -q 'mangohud' /usr/local/bin/nvgame 2>/dev/null \
@@ -220,7 +232,7 @@ fi
 grep -qE '^[[:space:]]*gamemode([[:space:]]|$)' "$USER_HOME/.config/MangoHud/MangoHud.conf" 2>/dev/null \
     || missing_11+=("MangoHud.conf: нет gamemode")
 if [[ ${#missing_11[@]} -eq 0 ]]; then
-    ok "11. Игровое окружение (Steam, GameMode, MangoHud, nvgame) и утилиты (Git, Kate, ADB) установлены"
+    ok "11. Игровое окружение (Steam, GameMode, MangoHud, nvgame) и утилиты (nvtop, btop, Git, Kate, ADB) установлены"
 else
     fail "11. Не найдены/не настроены: ${missing_11[*]}" "11"
 fi
@@ -234,7 +246,7 @@ else
     fail "12. Модуль iTCO_wdt не заблокирован в GRUB или всё ещё загружен" "12"
 fi
 
-# 13. Терминал Konsole, Fish, Starship и Nano (полная проверка профиля и шрифта)
+# 13. Терминал Konsole, Fish, Starship, Wayland и Nano
 FONTS_LIST="$(run_as_user fc-list : family 2>/dev/null || true)"
 FISH_PROFILE="$USER_HOME/.local/share/konsole/Fish.profile"
 missing_13=()
@@ -243,12 +255,13 @@ grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null
 [[ -f "$FISH_PROFILE" ]] || missing_13+=("Fish.profile")
 grep -qE "^Font=JetBrainsMono Nerd Font,[0-9]+," "$FISH_PROFILE" 2>/dev/null || missing_13+=("шрифт в Fish.profile")
 grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_LIST" || missing_13+=("шрифт JetBrainsMono Nerd Font")
+[[ -f "$USER_HOME/.config/environment.d/wayland.conf" ]] || missing_13+=("wayland.conf")
 command -v fish >/dev/null 2>&1 || missing_13+=("fish")
 command -v starship >/dev/null 2>&1 || missing_13+=("starship")
 [[ -f "$USER_HOME/.nanorc" ]] || missing_13+=("~/.nanorc")
 
 if [[ ${#missing_13[@]} -eq 0 ]]; then
-    ok "13. Терминал: Konsole (Fish + Newbl1nk + Nerd Font), Starship и Nano настроены"
+    ok "13. Терминал и Wayland: Konsole (Fish + Newbl1nk + Nerd Font), Starship, Nano и wayland.conf настроены"
 else
     fail "13. Не хватает/не настроено: ${missing_13[*]}" "13"
 fi
@@ -304,7 +317,9 @@ fi
 echo -e "${CYAN}  Сводка оборудования и режимов:${NC}"
 root_fstype="$(findmnt -no FSTYPE / 2>/dev/null || echo 'n/a')"
 root_free="$(df -P -h / 2>/dev/null | awk 'NR==2 {print $4}' || echo 'н/д')"
-echo -e "    • Система/ФС : Ядро ${RUNNING_KVER} | ${root_fstype} (свободно ${root_free})"
+fstrim_state="отключён"
+systemctl is-enabled --quiet fstrim.timer 2>/dev/null && fstrim_state="активен"
+echo -e "    • Система/ФС : Ядро ${RUNNING_KVER} | ${root_fstype} (свободно ${root_free}, fstrim.timer: ${fstrim_state})"
 
 nvme_model="$(lsblk -d -n -o NAME,MODEL 2>/dev/null | awk '/^nvme/ {$1=""; sub(/^[[:space:]]+/, ""); print; exit}' || true)"
 nvme_temp=""
@@ -321,7 +336,9 @@ echo -e "    • Накопитель : ${nvme_model:-NVMe SSD}${nvme_temp:+ | �
 
 if command -v nvidia-smi >/dev/null 2>&1; then
     gpu_line="$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null | head -n 1 || true)"
-    [[ -n "$gpu_line" ]] && echo -e "    • Видеокарта : ${gpu_line}${rtd3_line:+ | $rtd3_line}"
+    rtd3_info="${rtd3_line}"
+    [[ -n "$rtd3_runtime" ]] && rtd3_info="${rtd3_info:+${rtd3_info} }[${rtd3_runtime}]"
+    [[ -n "$gpu_line" ]] && echo -e "    • Видеокарта : ${gpu_line}${rtd3_info:+ | $rtd3_info}"
 fi
 
 if command -v zramctl >/dev/null 2>&1; then

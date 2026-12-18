@@ -253,7 +253,7 @@ graceful_reboot() {
 
 has_rpmfusion_repo() {
     local repo_file
-    dnf repolist --enabled 2>/dev/null | grep -iE 'rpmfusion-(free|nonfree)' >/dev/null && return 0
+    { dnf5 repolist --enabled 2>/dev/null || dnf repolist --enabled 2>/dev/null || true; } | grep -iE 'rpmfusion-(free|nonfree)' >/dev/null && return 0
     for repo_file in /etc/yum.repos.d/rpmfusion-*.repo /usr/share/dnf5/repos.d/rpmfusion-*.repo; do
         [[ -f "$repo_file" ]] && grep -qE '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*1([[:space:]]|$)' "$repo_file" 2>/dev/null && return 0
     done
@@ -309,7 +309,7 @@ wait_nvidia_akmod() {
             return 1
         fi
         if [[ $built -eq 1 && $busy -eq 0 && $elapsed -ge 5 ]]; then
-            printf "\r  ${GREEN}✔${NC} Модуль NVIDIA для ядра %s успешно собран за %s сек.\033[K${NC}\n" "$target_kver" "$elapsed"
+            printf "\r  ${GREEN}✔${NC} Модуль NVIDIA для ядра %s успешно собран за %s сек.\033[K\n" "$target_kver" "$elapsed"
             return 0
         fi
 
@@ -320,7 +320,7 @@ wait_nvidia_akmod() {
     done
 
     if rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver"; then
-        printf "\r  ${GREEN}✔${NC} Модуль NVIDIA для ядра %s собран за %s сек.\033[K${NC}\n" "$target_kver" "$elapsed"
+        printf "\r  ${GREEN}✔${NC} Модуль NVIDIA для ядра %s собран за %s сек.\033[K\n" "$target_kver" "$elapsed"
         return 0
     fi
 
@@ -555,8 +555,9 @@ step_2_software_and_env() {
     sudo dnf install -y --setopt=allow_vendor_change=1 gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav libfreeaptx libldac fdk-aac
     sudo dnf install -y libva-nvidia-driver 2>/dev/null || sudo dnf install -y nvidia-vaapi-driver 2>/dev/null || true
 
-    echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, MangoHud, утилит и словарей...${NC}"
-    sudo dnf install -y steam gamemode mangohud fish kate android-tools hunspell-ru unzip
+    echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, MangoHud, мониторинга, превью и словарей...${NC}"
+    sudo dnf install -y steam gamemode mangohud fish kate android-tools hunspell-ru unzip \
+        ffmpegthumbs kdegraphics-thumbnailers nvtop btop
     for p32 in gamemode.i686 mangohud.i686; do sudo dnf install -y "$p32" 2>/dev/null || true; done
     sudo dnf install -y nano-default-editor 2>/dev/null || sudo dnf install -y nano 2>/dev/null || true
     if getent group gamemode >/dev/null 2>&1; then sudo usermod -aG gamemode "$TARGET_USER"; fi
@@ -585,11 +586,14 @@ EOF
         fi
     fi
 
-    echo -e "\n${YELLOW}[3/5] PipeWire, Baloo, MangoHud и враппер nvgame...${NC}"
-    run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.config/MangoHud" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache" "$USER_HOME/.cache/dxvk"
+    echo -e "\n${YELLOW}[3/5] PipeWire, Wayland (Electron), Baloo, MangoHud и враппер nvgame...${NC}"
+    run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.config/MangoHud" "$USER_HOME/.config/environment.d" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache" "$USER_HOME/.cache/dxvk"
     if command -v flatpak >/dev/null 2>&1; then
         sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
     fi
+
+    backup_user_file "$USER_HOME/.config/environment.d/wayland.conf"
+    echo 'ELECTRON_OZONE_PLATFORM_HINT=auto' | run_as_user tee "$USER_HOME/.config/environment.d/wayland.conf" > /dev/null
 
     backup_user_file "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf"
     echo 'context.properties = { default.clock.rate = 48000 }' | run_as_user tee "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" > /dev/null
@@ -676,6 +680,7 @@ export __GL_SHADER_DISK_CACHE=1
 export __GL_SHADER_DISK_CACHE_SIZE=10737418240
 export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
 export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/nvidia/GLCache"
+export MESA_SHADER_CACHE_MAX_SIZE=10G
 export DXVK_STATE_CACHE=1
 export DXVK_STATE_CACHE_PATH="$HOME/.cache/dxvk"
 export DXVK_ENABLE_NVAPI=1
@@ -737,9 +742,27 @@ EOF
     backup_user_file "$USER_HOME/.config/fish/config.fish"
     run_as_user tee "$USER_HOME/.config/fish/config.fish" > /dev/null << 'EOF'
 set -g -x fish_greeting ''
-alias upd='sudo dnf upgrade -y --refresh'
 alias clean='sudo dnf autoremove -y && sudo dnf clean all'
 alias gpuinfo='nvidia-smi'
+
+function upd --description "Update DNF5 and Flatpak"
+    sudo dnf upgrade -y --refresh; or return $status
+    if command -q flatpak
+        flatpak update -y
+    end
+end
+
+function rtd3 --description "Check NVIDIA GPU runtime PM status"
+    for d in /sys/bus/pci/devices/*
+        set -l vendor (cat "$d/vendor" 2>/dev/null)
+        if test "$vendor" = "0x10de"
+            if grep -qE '^0x030(000|200)$' "$d/class" 2>/dev/null
+                set -l state (cat "$d/power/runtime_status" 2>/dev/null)
+                echo "NVIDIA ("(basename "$d")"): $state"
+            end
+        end
+    end
+end
 
 if status is-interactive
     starship init fish | source
@@ -874,13 +897,16 @@ EOF
     echo -e "\n${GREEN}✔ Этап 2 успешно завершён за $(format_duration $(( SECONDS - start_ts ))).${NC}"
     echo -e "${CYAN}  Сводка Этапа 2:${NC}"
     echo -e "    • Кодеки и игры  : ffmpeg ${ffmpeg_ver} | в Steam: nvgame %command% (HUD: RShift+F12)"
-    echo -e "    • Оболочка       : Fish (/usr/bin/fish) + Starship + Konsole (Newbl1nk)"
+    echo -e "    • Мониторинг     : nvtop, btop | Wayland (Electron): wayland.conf | Превью Dolphin: готовы"
+    echo -e "    • Оболочка       : Fish (/usr/bin/fish) + Starship + Konsole (Newbl1nk) | команда rtd3"
 }
 
 step_3_damx() {
     echo -e "${CYAN}======================================================================${NC}"
     echo -e "${CYAN}  ЭТАП 3: DIV ACER MANAGER MAX (DAMX) (ACER NITRO V15-51)             ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
+    check_secure_boot
+
     local running_kver latest_kver
     running_kver="$(uname -r)"
     latest_kver="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -1115,6 +1141,7 @@ run_verify() {
         fi
     done
 
+    # || true: ненулевой код verify.sh (при наличии FAIL) не должен прерывать работу главного меню
     if [[ -n "$v_path" ]]; then
         bash "$v_path" || true
     else
@@ -1164,10 +1191,13 @@ while true; do
 
     s2_ok=0
     if [[ -x /usr/local/bin/nvgame ]] && \
-       command -v fish steam gamemoderun mangohud >/dev/null 2>&1 && \
        [[ -f "$USER_HOME/.config/fish/config.fish" ]] && \
-       [[ -f "$USER_HOME/.config/starship.toml" ]]; then
+       [[ -f "$USER_HOME/.config/starship.toml" ]] && \
+       [[ -f "$USER_HOME/.config/environment.d/wayland.conf" ]]; then
         s2_ok=1
+        for b in fish steam gamemoderun mangohud nvtop btop; do
+            command -v "$b" >/dev/null 2>&1 || { s2_ok=0; break; }
+        done
     fi
     S2="[ ]"
     if [[ $s2_ok -eq 1 ]]; then

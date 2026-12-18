@@ -15,7 +15,7 @@
   * [Этап 3: Управление ноутбуком Acer Nitro V15-51 (`setup.sh --step3`)](#этап-3-управление-ноутбуком-acer-nitro-v15-51-setupsh---step3)
   * [Этап 4: Финальная диагностика (`verify.sh`)](#этап-4-финальная-диагностика-verifysh)
 * [Часть II. Шпаргалка полезных команд](#часть-ii-шпаргалка-полезных-команд)
-  * [1. Игры и Steam (NVIDIA + GameMode + MangoHud)](#1-игры-и-steam-nvidia--gamemode--mangohud)
+  * [1. Игры, мониторинг GPU и Steam (NVIDIA + GameMode + MangoHud)](#1-игры-мониторинг-gpu-и-steam-nvidia--gamemode--mangohud)
   * [2. Управление ноутбуком (Div Acer Manager Max — DAMX)](#2-управление-ноутбуком-div-acer-manager-max--damx)
   * [3. Снимки системы Btrfs (Btrfs Assistant + Snapper)](#3-снимки-системы-btrfs-btrfs-assistant--snapper)
   * [4. Обслуживание системы, ядро и алиасы Fish](#4-обслуживание-системы-ядро-и-алиасы-fish)
@@ -32,7 +32,7 @@
 Проект объединён в два самодостаточных исполняемых файла:
 
 * **`setup.sh`** — единый интерактивный установщик и меню настройки с индикаторами прогресса (`[■■■■]`), статусом питания, временем работы и шпаргалкой хоткеев в подвале. Поддерживает как меню (`1`–`6`), так и изолированный вызов этапов (`--step1`, `--step2`, `--step3`, `--step1-2`). В конце каждого этапа выводит итоговую сводку и предупреждение о необходимости перезагрузки (без принудительного таймера, что исключает сбои сессии KDE Wayland при выходе).
-* **`verify.sh`** — автономный скрипт диагностики из 16 проверок с детализацией причин сбоя, проверкой статуса Secure Boot, сохранением статуса в `~/.cache/fedora_verify_last.status` (возвращает код выхода `0` при 16/16 `[ OK ]`) и расширенной сводкой оборудования (ФС, NVMe, GPU/RTD3, ZRAM, Wi-Fi, профиль питания, Secure Boot и DAMX).
+* **`verify.sh`** — автономный скрипт диагностики из 16 проверок с детализацией причин сбоя, проверкой статуса Secure Boot, сохранением статуса в `~/.cache/fedora_verify_last.status` (возвращает код выхода `0` при 16/16 `[ OK ]`) и расширенной сводкой оборудования (ФС и `fstrim.timer`, NVMe, GPU/RTD3 + реальный статус сна `[suspended]`, ZRAM, Wi-Fi, профиль питания, Secure Boot и DAMX).
 
 ## Быстрый запуск и порядок установки
 
@@ -57,7 +57,7 @@
    * Перезагрузите ноутбук через меню KDE (*Пуск → Перезагрузка*) или пункт **6** меню.
    * После входа в систему откройте **Btrfs Assistant → Snapper → New** и создайте первый чистый снимок.
 
-4. **Этап 2 — кодеки, Steam, MangoHud, `nvgame`, Fish и Konsole**
+4. **Этап 2 — кодеки, Steam, MangoHud, `nvgame`, мониторинг, Fish и Konsole**
    * Запустите локальное меню:
 
      ```bash
@@ -96,20 +96,20 @@
 
 ### Этап 2: Кодеки, Steam, GameMode, MangoHud, nvgame и терминал (`setup.sh --step2`)
 
-*Логика: проверка сети и RPM Fusion → мультимедиа и VA-API → игровой и базовый софт → настройка подсистем (Flathub, PipeWire, Baloo, MangoHud) → игровой враппер → настройка оболочки и терминала → сводка и запрос перезагрузки.*
+*Логика: проверка сети и RPM Fusion → мультимедиа и VA-API → игровой, мониторный и базовый софт → настройка подсистем (Flathub, Wayland, PipeWire, Baloo, MangoHud) → игровой враппер → настройка оболочки и терминала → сводка и запрос перезагрузки.*
 
 * [ ] **2.1. Мультимедиа-стек:** замена `ffmpeg-free` на полный `ffmpeg` (с `--setopt=allow_vendor_change=1`; если `ffmpeg` уже установлен — шаг пропускается), установка кодеков GStreamer, Bluetooth-кодеков (`libfreeaptx`, `libldac`, `fdk-aac`) и драйвера аппаратного декодирования `libva-nvidia-driver` (с fallback на `nvidia-vaapi-driver`).
-* [ ] **2.2. Игровой софт, утилиты и локальный репозиторий:** установка `steam` (с созданием пользовательского ярлыка `~/.local/share/applications/steam.desktop` с `PrefersNonDefaultGPU=false` и обновлением кэша `kbuildsycoca6`), `gamemode` и `mangohud` (включая 32-битные `gamemode.i686` и `mangohud.i686`, с добавлением пользователя в группу `gamemode`), базовых утилит (`fish`, `kate`, `android-tools`, `unzip`, `nano-default-editor`/`nano`), словаря `hunspell-ru` и проверка наличия локального репозитория.
-* [ ] **2.3. Подсистемы рабочего стола, звука и MangoHud:** подключение системного репозитория Flathub, настройка частоты дискретизации PipeWire (`default.clock.rate = 48000`), исключение каталога `~/.local/share/Steam` из индексатора KDE Baloo (внутри секции `[General]` с сохранением уже исключённых папок и перезапуском `kde-baloo.service`) и создание конфигурации `~/.config/MangoHud/MangoHud.conf` (оверлей скрыт при старте через `no_display`, вызывается клавишами **Правый Shift + F12**, отображает FPS, время кадра, температуры GPU/CPU, VRAM/RAM, драйвер Vulkan, Wine/Proton и статус `gamemode`).
-* [ ] **2.4. Игровой враппер `/usr/local/bin/nvgame`:** создание скрипта (с проверкой аргументов, защитой от запуска от `root` и запуском через `gamemoderun mangohud`, с возможностью отключить HUD через `NVGAME_NO_HUD=1`) для запуска игр на дискретной NVIDIA (`__VK_LAYER_NV_optimus=NVIDIA_only`, `DXVK_ENABLE_NVAPI=1`, `PROTON_ENABLE_NVAPI=1`) с кэшем шейдеров до 10 ГБ в `~/.cache/nvidia/GLCache` и DXVK state cache в `~/.cache/dxvk` без автоочистки. Параметры запуска в Steam: `nvgame %command%`.
-* [ ] **2.5. Терминал, оболочка Fish и редакторы:** прямая надёжная установка Starship и шрифта JetBrainsMono Nerd Font (10 pt) из официальных релизов GitHub (с таймаутами подключения и автоповтором `--retry 2`, контекстом SELinux `restorecon` и автоочисткой временных файлов), настройка Fish (алиасы `upd`, `clean`, `gpuinfo`; индикатор времени выполнения команд слева перед промптом), смена оболочки пользователя на `/usr/bin/fish` через `usermod`, настройка Konsole (профиль `Fish` + цветовая схема `Newbl1nk`) и Nano (`~/.nanorc` и `/root/.nanorc`).
-* [ ] **2.6. Сводка и перезагрузка:** вывод итогов этапа (`ffmpeg`, параметры Steam, оболочка) и запрос ручной перезагрузки перед переходом к Этапу 3.
+* [ ] **2.2. Игровой софт, мониторинг, превью и утилиты:** установка `steam` (с созданием пользовательского ярлыка `~/.local/share/applications/steam.desktop` с `PrefersNonDefaultGPU=false` и обновлением кэша `kbuildsycoca6`), `gamemode` и `mangohud` (включая 32-битные `gamemode.i686` и `mangohud.i686`, с добавлением пользователя в группу `gamemode`), мониторов `nvtop` (для гибридной графики Intel + NVIDIA) и `btop`, превью для Dolphin (`ffmpegthumbs`, `kdegraphics-thumbnailers`), базовых утилит (`fish`, `kate`, `android-tools`, `unzip`, `nano-default-editor`/`nano`), словаря `hunspell-ru` и проверка наличия локального репозитория.
+* [ ] **2.3. Подсистемы рабочего стола, Wayland, звука и MangoHud:** подключение системного репозитория Flathub, включение нативного Wayland для Electron-приложений (`~/.config/environment.d/wayland.conf` с `ELECTRON_OZONE_PLATFORM_HINT=auto`), настройка частоты дискретизации PipeWire (`default.clock.rate = 48000`), исключение каталога `~/.local/share/Steam` из индексатора KDE Baloo (внутри секции `[General]` с сохранением уже исключённых папок и перезапуском `kde-baloo.service`) и создание конфигурации `~/.config/MangoHud/MangoHud.conf` (оверлей скрыт при старте через `no_display`, вызывается клавишами **Правый Shift + F12**, отображает FPS, время кадра, температуры GPU/CPU, VRAM/RAM, драйвер Vulkan, Wine/Proton и статус `gamemode`).
+* [ ] **2.4. Игровой враппер `/usr/local/bin/nvgame`:** создание скрипта (с проверкой аргументов, защитой от запуска от `root` и запуском через `gamemoderun mangohud`, с возможностью отключить HUD через `NVGAME_NO_HUD=1`) для запуска игр на дискретной NVIDIA (`__VK_LAYER_NV_optimus=NVIDIA_only`, `DXVK_ENABLE_NVAPI=1`, `PROTON_ENABLE_NVAPI=1`) с кэшем шейдеров до 10 ГБ для NVIDIA (`~/.cache/nvidia/GLCache`), Mesa (`MESA_SHADER_CACHE_MAX_SIZE=10G`) и DXVK (`~/.cache/dxvk`) без автоочистки. Параметры запуска в Steam: `nvgame %command%`.
+* [ ] **2.5. Терминал, оболочка Fish и редакторы:** прямая надёжная установка Starship и шрифта JetBrainsMono Nerd Font (10 pt) из официальных релизов GitHub (с таймаутами подключения и автоповтором `--retry 2`, контекстом SELinux `restorecon` и автоочисткой временных файлов), настройка Fish (функция `upd` для DNF5 + Flatpak, функция `rtd3` для проверки статуса сна RTX 3050, алиасы `clean`, `gpuinfo`; индикатор времени выполнения команд слева перед промптом), смена оболочки пользователя на `/usr/bin/fish` через `usermod`, настройка Konsole (профиль `Fish` + цветовая схема `Newbl1nk`) и Nano (`~/.nanorc` и `/root/.nanorc`).
+* [ ] **2.6. Сводка и перезагрузка:** вывод итогов этапа (`ffmpeg`, параметры Steam, мониторинг/Wayland, оболочка) и запрос ручной перезагрузки перед переходом к Этапу 3.
 
 ### Этап 3: Управление ноутбуком Acer Nitro V15-51 (`setup.sh --step3`)
 
-*Логика: сверка ядра и установка заголовков → получение архива DAMX → сборка модуля ядра и установка службы автопересборки → сводка, подсказка по клавише Nitro и запрос перезагрузки.*
+*Логика: проверка Secure Boot → сверка ядра и установка заголовков → получение архива DAMX → сборка модуля ядра и установка службы автопересборки → сводка, подсказка по клавише Nitro и запрос перезагрузки.*
 
-* [ ] **3.1. Проверка ядра, очистка старых записей DKMS и установка зависимостей:** сверка загруженного ядра (`uname -r`) со старшим установленным пакетом `kernel-core`, установка сборочных зависимостей (`kernel-devel` под текущее ядро с fallback на актуальный пакет, `kernel-headers`, `gcc`, `make`, `tar`, `xz`) и очистка устаревших записей DKMS для `linuwu_sense`.
+* [ ] **3.1. Проверка Secure Boot, ядра, очистка старых записей DKMS и установка зависимостей:** вывод предупреждения при включённом Secure Boot, сверка загруженного ядра (`uname -r`) со старшим установленным пакетом `kernel-core`, установка сборочных зависимостей (`kernel-devel` под текущее ядро с fallback на актуальный пакет, `kernel-headers`, `gcc`, `make`, `tar`, `xz`) и очистка устаревших записей DKMS для `linuwu_sense`.
 * [ ] **3.2. Получение релиза DAMX:** поиск локального архива `DAMX-*.tar.xz` по домашней директории (исключая `damx-archives`); при его отсутствии — загрузка свежего релиза через GitHub API, а при недоступности API или ошибке загрузки — резервный поиск в `damx-archives` и вывод инструкции при отсутствии файла.
 * [ ] **3.3. Сборка `linuwu_sense` и установка DAMX:** пробная сборка модуля `linuwu_sense` (с автоматическим применением патча `strncpy -> strscpy` только при ошибке сборки и наличии `strscpy` в заголовках ядра), выгрузка старого модуля `modprobe -r linuwu_sense`, запуск оригинального установщика DAMX, обновление SELinux-контекстов `restorecon`, сохранение исходников в `/usr/src/linuwu-sense`, создание `/usr/local/libexec/linuwu-sense-rebuild.sh` (с проверкой через `modinfo`), включение службы `linuwu-sense-rebuild.service` (`Before=damx-daemon.service`), загрузка `modprobe linuwu_sense` и сохранение резервной копии архива в `damx-archives`.
 * [ ] **3.4. Сводка, настройка клавиши Nitro и перезагрузка:** вывод статуса модуля и пути архива, напоминание о ручной привязке клавиши **Nitro** на команду `/usr/bin/DAMX` в настройках KDE Plasma и запрос перезагрузки перед финальной диагностикой.
@@ -119,12 +119,12 @@
 *Логика: запуск от обычного пользователя → проверка Secure Boot и ядра → детальный аудит 16 пунктов конфигурации с сохранением статуса → расширенная аппаратная сводка.*
 
 * [ ] **4.1. Проверка среды запуска, Secure Boot и ядра:** скрипт запускается от обычного пользователя (можно вызывать через пункт 4 меню `setup.sh` — при отсутствии локального файла он автоматически загрузится с GitHub), выводит предупреждение при активном Secure Boot, запрашивает `sudo` для чтения системных конфигураций и сверяет текущее ядро (`uname -r`) со старшим установленным пакетом `kernel-core`.
-* [ ] **4.2. Детальный аудит 16 пунктов конфигурации:** проверка DNF5 (`dnf5 --dump-main-config`) и RPM Fusion, `ALLOW_USERS` и хука DNF5 (`libdnf5-plugin-actions`, `snapper.actions`, `dnf-snapper-{pre,post}`), графического стека (NVIDIA + `xorg-x11-drv-nvidia-power` + `xorg-x11-drv-nvidia-libs.i686` + `intel-media-driver` + Vulkan), ZRAM, CAKE + BBR и Wi-Fi, всех 6 параметров `sysctl`, `ntsync`, лимита `journald`, кодеков и VA-API, PipeWire, игровых утилит (Steam, GameMode, MangoHud, `MangoHud.conf`, `nvgame`, Git, Kate, ADB), блокировки `iTCO_wdt`, Konsole/Fish/Starship/Nano, DAMX и `linuwu_sense`, упавших служб systemd и локалей `ru_RU` / `uk_UA` (пункты `3`, `5`, `6`, `9`, `11`, `13`, `16` при ошибке перечисляют конкретные недостающие элементы). Ожидаемый результат: `УСПЕШНО: 16 | ОШИБОК: 0` (код выхода `0`).
-* [ ] **4.3. Сохранение статуса и расширенная аппаратная сводка:** запись результата и версии ядра в `~/.cache/fedora_verify_last.status` (`<успешно>/<всего>|<ядро>`) для индикатора в меню и вывод сводки: ядро и ФС (`btrfs` + свободное место), модель и температура накопителя `NVMe` (через `hwmon`), видеокарта с режимом `RTD3` (чтение статуса строго до вызова `nvidia-smi`), объём и сжатие `ZRAM`, реальный статус энергосбережения `Wi-Fi` через `iw` (`off`), профиль питания ОС (`powerprofilesctl`), статус Secure Boot и модуля `linuwu_sense`.
+* [ ] **4.2. Детальный аудит 16 пунктов конфигурации:** проверка DNF5 (`dnf5 --dump-main-config`) и RPM Fusion, `ALLOW_USERS` и хука DNF5 (`libdnf5-plugin-actions`, `snapper.actions`, `dnf-snapper-{pre,post}`), графического стека (NVIDIA + `xorg-x11-drv-nvidia-power` + `xorg-x11-drv-nvidia-libs.i686` + `intel-media-driver` + Vulkan), ZRAM, CAKE + BBR и Wi-Fi, всех 6 параметров `sysctl`, `ntsync`, лимита `journald`, кодеков и VA-API, PipeWire, игровых утилит (Steam, GameMode, MangoHud, `MangoHud.conf`, `nvgame` с `MESA_SHADER_CACHE_MAX_SIZE=10G`, `nvtop`, `btop`, Git, Kate, ADB), блокировки `iTCO_wdt`, Konsole/Fish/Starship/Nano/`wayland.conf`, DAMX и `linuwu_sense`, упавших служб systemd и локалей `ru_RU` / `uk_UA` (пункты `3`, `5`, `6`, `9`, `11`, `13`, `16` при ошибке перечисляют конкретные недостающие элементы). Ожидаемый результат: `УСПЕШНО: 16 | ОШИБОК: 0` (код выхода `0`).
+* [ ] **4.3. Сохранение статуса и расширенная аппаратная сводка:** запись результата и версии ядра в `~/.cache/fedora_verify_last.status` (`<успешно>/<всего>|<ядро>`) для индикатора в меню и вывод сводки: ядро, ФС (`btrfs`, свободное место и статус `fstrim.timer`), модель и температура накопителя `NVMe` (через `hwmon`), видеокарта с режимом `RTD3` и реальным состоянием сна (`[suspended]`/`[active]`, чтение строго до вызова `nvidia-smi`), объём и сжатие `ZRAM`, реальный статус энергосбережения `Wi-Fi` через `iw` (`off`), профиль питания ОС (`powerprofilesctl`), статус Secure Boot и модуля `linuwu_sense`.
 
 ## Часть II. Шпаргалка полезных команд
 
-### 1. Игры и Steam (NVIDIA + GameMode + MangoHud)
+### 1. Игры, мониторинг GPU и Steam (NVIDIA + GameMode + MangoHud)
 
 * Запуск игры на дискретной NVIDIA с GameMode, MangoHud (`no_display`) и кэшем шейдеров 10 ГБ (параметры запуска в Steam):
 
@@ -133,6 +133,21 @@
   ```
 
   *(Экран при старте чистый; **Правый Shift + F12** включает/скрывает оверлей с FPS, температурами и `GAMEMODE ON`. Для полного отключения MangoHud в конкретной игре: `NVGAME_NO_HUD=1 nvgame %command%`.)*
+
+* Быстрая проверка сна дискретной видеокарты RTX 3050 без её пробуждения:
+
+  ```fish
+  rtd3
+  ```
+
+  *(Ожидаемый результат в простое: `NVIDIA (0000:01:00.0): suspended`.)*
+
+* Мониторинг обеих видеокарт (Intel + RTX 3050) и процессов системы в реальном времени:
+
+  ```fish
+  nvtop
+  btop
+  ```
 
 * Проверка активности GameMode (выполнять при запущенной игре):
 
@@ -198,13 +213,13 @@
 
 ### 4. Обслуживание системы, ядро и алиасы Fish
 
-* Полное обновление системы (DNF + репозитории + автоснимок Snapper):
+* Полное обновление системы (DNF5 + Flatpak + репозитории + автоснимок Snapper):
 
   ```fish
   upd
   ```
 
-  *(Алиас для `sudo dnf upgrade -y --refresh`.)*
+  *(Функция в Fish: выполняет `sudo dnf upgrade -y --refresh` и при наличии `flatpak` обновляет также Flatpak-приложения через `flatpak update -y`.)*
 
 * Очистка неиспользуемых пакетов и кэша DNF:
 
@@ -324,6 +339,9 @@
   
   # Пример возврата оригинального профиля Konsole:
   cp ~/.local/share/konsole/Fish.profile.pre-nitro.bak ~/.local/share/konsole/Fish.profile
+  
+  # Удаление настройки Electron для Wayland (если вызвала артефакты в конкретном приложении):
+  rm -f ~/.config/environment.d/wayland.conf
   ```
 * **Отключение автоснимков DNF5:**
   Если вы решите отключить автоматическое создание снимков при каждой установке/обновлении пакетов, удалите файл правил DNF5:
