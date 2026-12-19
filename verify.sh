@@ -154,7 +154,7 @@ swapon --show 2>/dev/null | grep "zram" >/dev/null && ok " 4. Сжатая па�
 missing_5=()
 [[ "$(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null)" == "bbr" ]] || missing_5+=("bbr")
 [[ "$(sysctl -n net.core.default_qdisc 2>/dev/null)" == "cake" ]] || missing_5+=("cake")
-[[ -f /etc/NetworkManager/conf.d/wifi-powersave-off.conf ]] || missing_5+=("wifi-powersave-off.conf")
+grep -qE '^[[:space:]]*wifi\.powersave[[:space:]]*=[[:space:]]*2([[:space:]]|$)' /etc/NetworkManager/conf.d/wifi-powersave-off.conf 2>/dev/null || missing_5+=("wifi-powersave-off.conf")
 if [[ ${#missing_5[@]} -eq 0 ]]; then
     ok " 5. Сеть: CAKE + BBR активны, энергосбережение Wi-Fi отключено"
 else
@@ -237,13 +237,14 @@ else
     fail "11. Не найдены/не настроены: ${missing_11[*]}" "11"
 fi
 
-# 12. Блокировка iTCO_wdt
-if grep -q "blacklist iTCO_wdt" /etc/modprobe.d/watchdog.conf 2>/dev/null && \
-   grep -qE '(^|[[:space:]])modprobe\.blacklist=[^[:space:]]*iTCO_wdt' /proc/cmdline 2>/dev/null && \
-   ! grep -q "^iTCO_wdt[[:space:]]" <<< "$LSMOD_OUT"; then
-    ok "12. Аппаратный таймер iTCO_wdt заблокирован (modprobe + GRUB)"
+# 12. Блокировка iTCO_wdt и сохранность blacklist nouveau/nova_core в GRUB
+if grep -qE '^[[:space:]]*blacklist[[:space:]]+iTCO_wdt([[:space:]]|$)' /etc/modprobe.d/watchdog.conf 2>/dev/null && \
+   grep -qE '^[[:space:]]*install[[:space:]]+iTCO_wdt[[:space:]]+/bin/true([[:space:]]|$)' /etc/modprobe.d/watchdog.conf 2>/dev/null && \
+   ! grep -q "^iTCO_wdt[[:space:]]" <<< "$LSMOD_OUT" && \
+   grep -qE '(^|[[:space:]])modprobe\.blacklist=[^[:space:]]*nouveau' /proc/cmdline 2>/dev/null; then
+    ok "12. Таймер iTCO_wdt заблокирован (modprobe.d + выгружен), blacklist nouveau в GRUB цел"
 else
-    fail "12. Модуль iTCO_wdt не заблокирован в GRUB или всё ещё загружен" "12"
+    fail "12. Модуль iTCO_wdt не заблокирован или повреждён modprobe.blacklist=nouveau в GRUB" "12"
 fi
 
 # 13. Терминал Konsole, Fish, Starship, Wayland и Nano

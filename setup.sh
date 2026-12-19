@@ -463,7 +463,14 @@ step_1_base_and_nvidia() {
         kernel-devel akmod-nvidia xorg-x11-drv-nvidia-power xorg-x11-drv-nvidia-cuda xorg-x11-drv-nvidia-libs.i686 \
         vulkan-loader vulkan-loader.i686 mesa-vulkan-drivers.i686 vulkan-tools mesa-demos intel-media-driver
     sudo dnf mark user akmod-nvidia
-    sudo systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service 2>/dev/null || true
+    sudo mkdir -p /etc/systemd/system/nvidia-powerd.service.d
+    sudo tee /etc/systemd/system/nvidia-powerd.service.d/override.conf > /dev/null << 'EOF'
+[Service]
+SuccessExitStatus=1
+EOF
+    sudo systemctl daemon-reload
+    sudo systemctl reset-failed nvidia-powerd.service 2>/dev/null || true
+    sudo systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service nvidia-powerd.service 2>/dev/null || true
     if dnf info intel-vpl-gpu-rt >/dev/null 2>&1; then
         sudo dnf install -y intel-vpl-gpu-rt
     fi
@@ -511,8 +518,14 @@ install iTCO_wdt /bin/true
 install iTCO_vendor_support /bin/true
 EOF
     sudo modprobe -r iTCO_wdt iTCO_vendor_support 2>/dev/null || true
-    sudo grubby --update-kernel=ALL --remove-args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
-    sudo grubby --update-kernel=ALL --args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
+    if sudo grubby --info=ALL 2>/dev/null | grep -q "iTCO_wdt" || \
+       sudo grep -rqs "iTCO_wdt" /boot/loader/entries/ 2>/dev/null; then
+        sudo grubby --update-kernel=ALL --remove-args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
+    fi
+    if rpm -q akmod-nvidia >/dev/null 2>&1 && \
+       ! sudo grubby --info=DEFAULT 2>/dev/null | grep -q "modprobe.blacklist=nouveau"; then
+        sudo grubby --update-kernel=ALL --args="modprobe.blacklist=nouveau,nova_core"
+    fi
 
     local nv_ver net_algo tz_now repo_inf="не клонирован" snap_num snap_info
     nv_ver="$(rpm -q --queryformat '%{VERSION}-%{RELEASE}' akmod-nvidia 2>/dev/null || echo 'не установлен')"
@@ -764,10 +777,11 @@ function rtd3 --description "Check NVIDIA GPU runtime PM status"
     end
 end
 
-if status is-interactive
+if status is-interactive; and command -q starship
     starship init fish | source
-    functions -q _starship_fish_prompt; and functions -e _starship_fish_prompt
-    functions -c fish_prompt _starship_fish_prompt
+    if not functions -q _starship_fish_prompt
+        functions -c fish_prompt _starship_fish_prompt
+    end
     function fish_prompt
         if set -q CMD_DURATION; and test $CMD_DURATION -gt 2000
             set -l total_s (math -s0 "$CMD_DURATION / 1000")
@@ -1044,6 +1058,10 @@ if ! modinfo -k "$KVER" -n linuwu_sense >/dev/null 2>&1; then
     make -C "$SRC_DIR" KVER="$KVER" KERNELRELEASE="$KVER" clean all
     make -C "$SRC_DIR" KVER="$KVER" KERNELRELEASE="$KVER" install
     depmod -a "$KVER"
+    MOD_PATH="$(modinfo -k "$KVER" -n linuwu_sense 2>/dev/null || true)"
+    if [[ -n "$MOD_PATH" ]] && command -v restorecon >/dev/null 2>&1; then
+        restorecon -F "$(readlink -f "$MOD_PATH")" 2>/dev/null || true
+    fi
 fi
 modprobe linuwu_sense 2>/dev/null || true
 EOF
