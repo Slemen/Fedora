@@ -211,20 +211,28 @@ get_power_info() {
             bat_cap="$(cat "$ps_dir/capacity" 2>/dev/null || true)"
         fi
     done
-    if [[ $on_ac -eq 1 ]]; then printf 'СЕТЬ%s' "${bat_cap:+ (${bat_cap}%)}"; elif [[ -n "$bat_cap" ]]; then printf 'АКБ (%s%%)' "$bat_cap"; else printf 'н/д'; fi
+    if [[ $on_ac -eq 1 ]]; then
+        printf "${GREEN}СЕТЬ%s${NC}" "${bat_cap:+ (${bat_cap}%)}"
+    elif [[ -n "$bat_cap" ]]; then
+        printf "${YELLOW}АКБ (%s%%)${NC}" "$bat_cap"
+    else
+        printf "${RED}н/д${NC}"
+    fi
 }
 
 get_snapper_info() {
-    [[ -f /etc/snapper/configs/root ]] || { printf 'нет'; return 0; }
+    [[ -f /etc/snapper/configs/root ]] || { printf "${YELLOW}нет${NC}"; return 0; }
     if sudo -n true >/dev/null 2>&1; then
         local last_line; last_line="$(sudo -n snapper -c root list 2>/dev/null | awk -F'[|│]' 'NR>2 && $1 !~ /^[[:space:]]*0[[:space:]]*$/ {line=$0} END{print line}' || true)"
         if [[ -n "$last_line" ]]; then
-            printf '#%s' "$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' <<< "$last_line")"
+            local snap_num
+            snap_num="$(awk -F'[|│]' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); print $1}' <<< "$last_line")"
+            printf "${GREEN}#%s${NC}" "$snap_num"
             return 0
         fi
-        printf 'нет'; return 0
+        printf "${YELLOW}нет${NC}"; return 0
     fi
-    printf 'активен'
+    printf "${GREEN}активен${NC}"
 }
 
 notify_reboot_required() {
@@ -274,7 +282,7 @@ find_akmod_fail_log() {
 }
 
 wait_nvidia_akmod() {
-    local max_wait=120 elapsed=0
+    local max_wait=240 elapsed=0
     local running_kver latest_kver target_kver
     running_kver="$(uname -r)"
     latest_kver="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -570,7 +578,7 @@ step_2_software_and_env() {
 
     echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, MangoHud, мониторинга, превью и словарей...${NC}"
     sudo dnf install -y steam gamemode mangohud fish kate android-tools hunspell-ru unzip \
-        ffmpegthumbs kdegraphics-thumbnailers nvtop btop
+        ffmpegthumbs kdegraphics-thumbnailers
     for p32 in gamemode.i686 mangohud.i686; do sudo dnf install -y "$p32" 2>/dev/null || true; done
     sudo dnf install -y nano-default-editor 2>/dev/null || sudo dnf install -y nano 2>/dev/null || true
     if getent group gamemode >/dev/null 2>&1; then sudo usermod -aG gamemode "$TARGET_USER"; fi
@@ -911,7 +919,7 @@ EOF
     echo -e "\n${GREEN}✔ Этап 2 успешно завершён за $(format_duration $(( SECONDS - start_ts ))).${NC}"
     echo -e "${CYAN}  Сводка Этапа 2:${NC}"
     echo -e "    • Кодеки и игры  : ffmpeg ${ffmpeg_ver} | в Steam: nvgame %command% (HUD: RShift+F12)"
-    echo -e "    • Мониторинг     : nvtop, btop | Wayland (Electron): wayland.conf | Превью Dolphin: готовы"
+    echo -e "    • Дополнительно  : Wayland (Electron): wayland.conf | Превью Dolphin: готовы"
     echo -e "    • Оболочка       : Fish (/usr/bin/fish) + Starship + Konsole (Newbl1nk) | команда rtd3"
 }
 
@@ -1213,7 +1221,7 @@ while true; do
        [[ -f "$USER_HOME/.config/starship.toml" ]] && \
        [[ -f "$USER_HOME/.config/environment.d/wayland.conf" ]]; then
         s2_ok=1
-        for b in fish steam gamemoderun mangohud nvtop btop; do
+        for b in fish steam gamemoderun mangohud; do
             command -v "$b" >/dev/null 2>&1 || { s2_ok=0; break; }
         done
     fi
@@ -1269,14 +1277,18 @@ while true; do
     done
 
     kver_clean="${running_kver%.x86_64}"
-    [[ "$running_kver" == "$latest_kver" ]] && kernel_info="Ядро ${kver_clean} ${GREEN}(OK)${NC}" || kernel_info="Ядро ${kver_clean} ${RED}[!] ждёт ребут${NC}"
+    if [[ "$running_kver" == "$latest_kver" ]]; then
+        kernel_info="${GREEN}Ядро ${kver_clean} (OK)${NC}"
+    else
+        kernel_info="${YELLOW}Ядро ${kver_clean} (ждёт ребут)${NC}"
+    fi
 
     echo -e "${CYAN}==========================================================================${NC}"
-    echo -e "  ${GREEN}ACER NITRO V15-51${NC}  •  ${CYAN}FEDORA ${fedora_rel} KDE${NC}"
+    echo -e "  ${GREEN}ACER NITRO V15-51${NC}  ${CYAN}•${NC}  ${CYAN}FEDORA ${fedora_rel} KDE${NC}"
     echo -e "${CYAN}==========================================================================${NC}"
-    echo -e "  Система : ${kernel_info} • Диск: ${free_root} • Питание: ${power_info}"
-    echo -e "  Железо  : ${gpu_status} • ${damx_status} • Снимок: ${snap_info}"
-    echo -e "  Прогресс: [${prog_bar}] ${done_count} из 4 этапов • Время работы: ${sys_uptime}"
+    echo -e "  ${CYAN}Система :${NC} ${kernel_info} ${CYAN}•${NC} Диск: ${GREEN}${free_root}${NC} ${CYAN}•${NC} Питание: ${power_info}"
+    echo -e "  ${CYAN}Железо  :${NC} ${gpu_status} ${CYAN}•${NC} ${damx_status} ${CYAN}•${NC} Снимок: ${snap_info}"
+    echo -e "  ${CYAN}Прогресс:${NC} [${prog_bar}] ${GREEN}${done_count}${NC} из 4 этапов ${CYAN}•${NC} Время работы: ${CYAN}${sys_uptime}${NC}"
     echo -e "${CYAN}--------------------------------------------------------------------------${NC}"
     echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: Базовая система, Snapper, NVIDIA, Wi-Fi"
     echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, MangoHud, nvgame"

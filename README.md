@@ -57,7 +57,7 @@
    * Перезагрузите ноутбук через меню KDE (*Пуск → Перезагрузка*) или пункт **6** меню.
    * После входа в систему откройте **Btrfs Assistant → Snapper → New** и создайте первый чистый снимок.
 
-4. **Этап 2 — кодеки, Steam, MangoHud, `nvgame`, мониторинг, Fish и Konsole**
+4. **Этап 2 — кодеки, Steam, MangoHud, `nvgame`, Fish и Konsole**
    * Запустите локальное меню:
 
      ```bash
@@ -85,13 +85,13 @@
 * [ ] **1.2. Подключение репозиториев:** активация RPM Fusion (Free и Nonfree), метаданных AppStream (`rpmfusion-free-appstream-data`, `rpmfusion-nonfree-appstream-data` для KDE Discover) и `fedora-cisco-openh264`.
 * [ ] **1.3. Локаль и часовой пояс:** установка `glibc-langpack-uk` и `glibc-langpack-ru`, настройка `LANG=ru_RU.UTF-8` и `uk_UA.UTF-8` для числовых и денежных форматов (с очисткой `LC_TIME=` из `/etc/locale.conf` и записью `~/.config/plasma-localerc` без `LC_TIME` с сохранением резервной копии `.pre-nitro.bak`), установка часового пояса `Europe/Kyiv`.
 * [ ] **1.4. Обновление системы, репозиторий и Btrfs Assistant + Snapper:** полное обновление пакетов, установка `btrfs-assistant`, `snapper`, `libdnf5-plugin-actions` и `git`; быстрое автоклонирование репозитория (`--depth=1`) в `~/Документы/Fedora` (или `~/Documents/Fedora`); создание конфигурации `root` (`SYNC_ACL=yes`, `TIMELINE_CREATE=no`, `NUMBER_CLEANUP=yes`, `NUMBER_LIMIT=10`, `NUMBER_LIMIT_IMPORTANT=5`, `EMPTY_PRE_POST_CLEANUP=yes`, `restorecon -F /.snapshots`), безопасное слияние пользователя в `ALLOW_USERS`, включение `snapper-cleanup.timer` (и отключение `snapper-timeline.timer`), а также настройка автоснимков при транзакциях DNF5 через `/usr/local/bin/dnf-snapper-{pre,post}` и `/etc/dnf/libdnf5-plugins/actions.d/snapper.actions`.
-* [ ] **1.5. Графический стек NVIDIA, управление питанием и Intel:** установка `kernel-devel`, `akmod-nvidia` (с защитой `dnf mark user akmod-nvidia` от `autoremove`), пакета управления питанием/сном `xorg-x11-drv-nvidia-power` (с включением служб `nvidia-suspend`, `nvidia-hibernate` и `nvidia-resume`), CUDA, 32-битных библиотек `xorg-x11-drv-nvidia-libs.i686`, `vulkan-loader` (`x86_64` и `i686`), `mesa-vulkan-drivers.i686`, `vulkan-tools`, `mesa-demos`, `intel-media-driver` (и опционально `intel-vpl-gpu-rt`); контроль сборки модуля через `akmods` с плавным анимированным спиннером, посекундным таймером, логированием в `nitro-build-<kver>.log` и остановкой при ошибке или таймауте 120 сек.
+* [ ] **1.5. Графический стек NVIDIA, управление питанием и Intel:** установка `kernel-devel`, `akmod-nvidia` (с защитой `dnf mark user akmod-nvidia` от `autoremove`), пакета управления питанием/сном `xorg-x11-drv-nvidia-power` (с включением служб `nvidia-suspend`, `nvidia-hibernate`, `nvidia-resume` и `nvidia-powerd.service` для Dynamic Boost с drop-in `SuccessExitStatus=1` — защита от ложного `failed` на железе без поддержки Dynamic Boost), CUDA, 32-битных библиотек `xorg-x11-drv-nvidia-libs.i686`, `vulkan-loader` (`x86_64` и `i686`), `mesa-vulkan-drivers.i686`, `vulkan-tools`, `mesa-demos`, `intel-media-driver` (и опционально `intel-vpl-gpu-rt`); контроль сборки модуля через `akmods` с плавным анимированным спиннером, посекундным таймером, логированием в `nitro-build-<kver>.log` и остановкой при ошибке или таймауте 240 сек.
 * [ ] **1.6. Ядерные и сетевые оптимизации (`sysctl`, модули, Wi-Fi):**
   * Запись параметров в `/etc/sysctl.d/99-nitro-tweaks.conf`: сетевой планировщик CAKE + BBR (`net.core.default_qdisc = cake`, `net.ipv4.tcp_congestion_control = bbr`), оптимизация памяти, ZRAM и CPU (`vm.swappiness = 180`, `vm.max_map_count = 2147483642`, `vm.vfs_cache_pressure = 50`, `vm.compaction_proactiveness = 0`, `kernel.nmi_watchdog = 0`, `kernel.split_lock_mitigate = 0`).
   * Автозагрузка модулей `tcp_bbr`, `sch_cake` и `ntsync` через `/etc/modules-load.d/` и немедленная подгрузка через `modprobe -a`.
   * Отключение энергосбережения Wi-Fi в `/etc/NetworkManager/conf.d/wifi-powersave-off.conf`.
 * [ ] **1.7. Правила udev (`/etc/udev/rules.d/99-gaming-optimizations.rules`):** предоставление пользовательского доступа к устройству синхронизации `/dev/ntsync` для Wine/Proton.
-* [ ] **1.8. Системное обслуживание и журналы:** ограничение размера логов `systemd-journald` до 150 МБ (`RuntimeMaxUse=50M`) и надёжная блокировка аппаратного таймера `iTCO_wdt` (через `modprobe.d`, выгрузку модуля и `grubby`).
+* [ ] **1.8. Системное обслуживание и журналы:** ограничение размера логов `systemd-journald` до 150 МБ (`RuntimeMaxUse=50M`) и надёжная блокировка аппаратного таймера `iTCO_wdt` (через `modprobe.d`, выгрузку модуля и очистку старого следа `iTCO_wdt` из аргументов ядра через `grubby --remove-args`).
 * [ ] **1.9. Сводка, ручная перезагрузка и первый снимок:** вывод итоговой сводки этапа (версия драйвера, `BBR+CAKE`, путь к репо и статус Snapper), уведомление о необходимости перезагрузки и создание первого эталонного снимка в **Btrfs Assistant (вкладка Snapper → New)**.
 
 ### Этап 2: Кодеки, Steam, GameMode, MangoHud, nvgame и терминал (`setup.sh --step2`)
@@ -99,11 +99,11 @@
 *Логика: проверка сети и RPM Fusion → мультимедиа и VA-API → игровой, мониторный и базовый софт → настройка подсистем (Flathub, Wayland, PipeWire, Baloo, MangoHud) → игровой враппер → настройка оболочки и терминала → сводка и запрос перезагрузки.*
 
 * [ ] **2.1. Мультимедиа-стек:** замена `ffmpeg-free` на полный `ffmpeg` (с `--setopt=allow_vendor_change=1`; если `ffmpeg` уже установлен — шаг пропускается), установка кодеков GStreamer, Bluetooth-кодеков (`libfreeaptx`, `libldac`, `fdk-aac`) и драйвера аппаратного декодирования `libva-nvidia-driver` (с fallback на `nvidia-vaapi-driver`).
-* [ ] **2.2. Игровой софт, мониторинг, превью и утилиты:** установка `steam` (с созданием пользовательского ярлыка `~/.local/share/applications/steam.desktop` с `PrefersNonDefaultGPU=false` и обновлением кэша `kbuildsycoca6`), `gamemode` и `mangohud` (включая 32-битные `gamemode.i686` и `mangohud.i686`, с добавлением пользователя в группу `gamemode`), мониторов `nvtop` (для гибридной графики Intel + NVIDIA) и `btop`, превью для Dolphin (`ffmpegthumbs`, `kdegraphics-thumbnailers`), базовых утилит (`fish`, `kate`, `android-tools`, `unzip`, `nano-default-editor`/`nano`), словаря `hunspell-ru` и проверка наличия локального репозитория.
+* [ ] **2.2. Игровой софт, превью и утилиты:** установка `steam` (с созданием пользовательского ярлыка `~/.local/share/applications/steam.desktop` с `PrefersNonDefaultGPU=false` и обновлением кэша `kbuildsycoca6`, если файл ещё не существует — пользовательский оверлей не перезаписывается), `gamemode` и `mangohud` (включая 32-битные `gamemode.i686` и `mangohud.i686`, с добавлением пользователя в группу `gamemode`), превью для Dolphin (`ffmpegthumbs`, `kdegraphics-thumbnailers`), базовых утилит (`fish`, `kate`, `android-tools`, `unzip`, `nano-default-editor`/`nano`), словаря `hunspell-ru` и проверка наличия локального репозитория.
 * [ ] **2.3. Подсистемы рабочего стола, Wayland, звука и MangoHud:** подключение системного репозитория Flathub, включение нативного Wayland для Electron-приложений (`~/.config/environment.d/wayland.conf` с `ELECTRON_OZONE_PLATFORM_HINT=auto`), настройка частоты дискретизации PipeWire (`default.clock.rate = 48000`), исключение каталога `~/.local/share/Steam` из индексатора KDE Baloo (внутри секции `[General]` с сохранением уже исключённых папок и перезапуском `kde-baloo.service`) и создание конфигурации `~/.config/MangoHud/MangoHud.conf` (оверлей скрыт при старте через `no_display`, вызывается клавишами **Правый Shift + F12**, отображает FPS, время кадра, температуры GPU/CPU, VRAM/RAM, драйвер Vulkan, Wine/Proton и статус `gamemode`).
 * [ ] **2.4. Игровой враппер `/usr/local/bin/nvgame`:** создание скрипта (с проверкой аргументов, защитой от запуска от `root` и запуском через `gamemoderun mangohud`, с возможностью отключить HUD через `NVGAME_NO_HUD=1`) для запуска игр на дискретной NVIDIA (`__VK_LAYER_NV_optimus=NVIDIA_only`, `DXVK_ENABLE_NVAPI=1`, `PROTON_ENABLE_NVAPI=1`) с кэшем шейдеров до 10 ГБ для NVIDIA (`~/.cache/nvidia/GLCache`), Mesa (`MESA_SHADER_CACHE_MAX_SIZE=10G`) и DXVK (`~/.cache/dxvk`) без автоочистки. Параметры запуска в Steam: `nvgame %command%`.
 * [ ] **2.5. Терминал, оболочка Fish и редакторы:** прямая надёжная установка Starship и шрифта JetBrainsMono Nerd Font (10 pt) из официальных релизов GitHub (с таймаутами подключения и автоповтором `--retry 2`, контекстом SELinux `restorecon` и автоочисткой временных файлов), настройка Fish (функция `upd` для DNF5 + Flatpak, функция `rtd3` для проверки статуса сна RTX 3050, алиасы `clean`, `gpuinfo`; индикатор времени выполнения команд слева перед промптом), смена оболочки пользователя на `/usr/bin/fish` через `usermod`, настройка Konsole (профиль `Fish` + цветовая схема `Newbl1nk`) и Nano (`~/.nanorc` и `/root/.nanorc`).
-* [ ] **2.6. Сводка и перезагрузка:** вывод итогов этапа (`ffmpeg`, параметры Steam, мониторинг/Wayland, оболочка) и запрос ручной перезагрузки перед переходом к Этапу 3.
+* [ ] **2.6. Сводка и перезагрузка:** вывод итогов этапа (`ffmpeg`, параметры Steam, Wayland/превью, оболочка) и запрос ручной перезагрузки перед переходом к Этапу 3.
 
 ### Этап 3: Управление ноутбуком Acer Nitro V15-51 (`setup.sh --step3`)
 
@@ -119,7 +119,7 @@
 *Логика: запуск от обычного пользователя → проверка Secure Boot и ядра → детальный аудит 16 пунктов конфигурации с сохранением статуса → расширенная аппаратная сводка.*
 
 * [ ] **4.1. Проверка среды запуска, Secure Boot и ядра:** скрипт запускается от обычного пользователя (можно вызывать через пункт 4 меню `setup.sh` — при отсутствии локального файла он автоматически загрузится с GitHub), выводит предупреждение при активном Secure Boot, запрашивает `sudo` для чтения системных конфигураций и сверяет текущее ядро (`uname -r`) со старшим установленным пакетом `kernel-core`.
-* [ ] **4.2. Детальный аудит 16 пунктов конфигурации:** проверка DNF5 (`dnf5 --dump-main-config`) и RPM Fusion, `ALLOW_USERS` и хука DNF5 (`libdnf5-plugin-actions`, `snapper.actions`, `dnf-snapper-{pre,post}`), графического стека (NVIDIA + `xorg-x11-drv-nvidia-power` + `xorg-x11-drv-nvidia-libs.i686` + `intel-media-driver` + Vulkan), ZRAM, CAKE + BBR и Wi-Fi, всех 6 параметров `sysctl`, `ntsync`, лимита `journald`, кодеков и VA-API, PipeWire, игровых утилит (Steam, GameMode, MangoHud, `MangoHud.conf`, `nvgame` с `MESA_SHADER_CACHE_MAX_SIZE=10G`, `nvtop`, `btop`, Git, Kate, ADB), блокировки `iTCO_wdt`, Konsole/Fish/Starship/Nano/`wayland.conf`, DAMX и `linuwu_sense`, упавших служб systemd и локалей `ru_RU` / `uk_UA` (пункты `3`, `5`, `6`, `9`, `11`, `13`, `16` при ошибке перечисляют конкретные недостающие элементы). Ожидаемый результат: `УСПЕШНО: 16 | ОШИБОК: 0` (код выхода `0`).
+* [ ] **4.2. Детальный аудит 16 пунктов конфигурации:** проверка DNF5 (`dnf5 --dump-main-config`) и RPM Fusion, `ALLOW_USERS` и хука DNF5 (`libdnf5-plugin-actions`, `snapper.actions`, `dnf-snapper-{pre,post}`), графического стека (NVIDIA + `xorg-x11-drv-nvidia-power` + `xorg-x11-drv-nvidia-libs.i686` + `intel-media-driver` + Vulkan, `rtd3_control == auto`, `Enabled (fine-grained)`, Dynamic Boost → `nvidia-powerd` active, `vulkaninfo --summary` для Intel + NVIDIA и `nvgame glxinfo`), ZRAM, CAKE + BBR и Wi-Fi, всех 6 параметров `sysctl`, `ntsync`, лимита `journald`, кодеков и VA-API (`vainfo`: `Intel iHD` + `VAEntrypointVLD`), PipeWire (`pw-metadata -n settings`: `clock.rate = 48000` в живой сессии), игровых утилит (Steam, GameMode, MangoHud, `MangoHud.conf`, `nvgame` с `MESA_SHADER_CACHE_MAX_SIZE=10G`, Git, Kate, ADB), блокировки `iTCO_wdt`, Konsole/Fish (`fish -n config.fish` и шелл пользователя `/usr/bin/fish`)/Starship/Nano/`wayland.conf`, DAMX (`damx-daemon.service` active + `/sys/devices/platform/acer-wmi/nitro_sense`) и `linuwu_sense`, упавших служб systemd и локалей `ru_RU` / `uk_UA` (пункты `3`, `5`, `6`, `9`, `11`, `13`, `16` при ошибке перечисляют конкретные недостающие элементы). Ожидаемый результат: `УСПЕШНО: 16 | ОШИБОК: 0` (код выхода `0`).
 * [ ] **4.3. Сохранение статуса и расширенная аппаратная сводка:** запись результата и версии ядра в `~/.cache/fedora_verify_last.status` (`<успешно>/<всего>|<ядро>`) для индикатора в меню и вывод сводки: ядро, ФС (`btrfs`, свободное место и статус `fstrim.timer`), модель и температура накопителя `NVMe` (через `hwmon`), видеокарта с режимом `RTD3` и реальным состоянием сна (`[suspended]`/`[active]`, чтение строго до вызова `nvidia-smi`), объём и сжатие `ZRAM`, реальный статус энергосбережения `Wi-Fi` через `iw` (`off`), профиль питания ОС (`powerprofilesctl`), статус Secure Boot и модуля `linuwu_sense`.
 
 ## Часть II. Шпаргалка полезных команд
@@ -141,13 +141,6 @@
   ```
 
   *(Ожидаемый результат в простое: `NVIDIA (0000:01:00.0): suspended`.)*
-
-* Мониторинг обеих видеокарт (Intel + RTX 3050) и процессов системы в реальном времени:
-
-  ```fish
-  nvtop
-  btop
-  ```
 
 * Проверка активности GameMode (выполнять при запущенной игре):
 
@@ -332,7 +325,7 @@
   3. Выполните откат на номер снимка: `sudo snapper --ambit classic rollback <НОМЕР_СНИМКА>`.
   4. Перезагрузитесь: `sudo reboot`.
 * **Восстановление пользовательских файлов конфигураций:**
-  Скрипты пост-установки перед перезаписью создают резервные копии с суффиксом `.pre-nitro.bak`. Для ручного отката конкретного конфига скопируйте бакап обратно:
+  Скрипты пост-установки перед перезаписью создают резервные копии с суффиксом `.pre-nitro.bak` (только если исходный файл существовал до запуска скрипта). Для ручного отката конкретного конфига скопируйте бакап обратно:
   ```bash
   # Пример возврата оригинального конфига локали KDE:
   cp ~/.config/plasma-localerc.pre-nitro.bak ~/.config/plasma-localerc

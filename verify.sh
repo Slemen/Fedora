@@ -117,13 +117,16 @@ else
     fail " 2. Btrfs Assistant, Snapper, ALLOW_USERS, таймер или хук DNF5 не настроены" "2"
 fi
 
-# 3. Графический стек (NVIDIA + Power + intel-media-driver + Vulkan)
-# Читаем состояние сна и RTD3 строго до вызова nvidia-smi
+# 3. Графический стек (NVIDIA + RTD3 + Dynamic Boost + Vulkan + nvgame офлоад)
+# Читаем состояние сна, RTD3 и Dynamic Boost строго до вызова nvidia-smi / vulkaninfo / glxinfo
 rtd3_line="$(grep -h "Runtime D3 status:" /proc/driver/nvidia/gpus/*/power 2>/dev/null | head -n 1 | sed 's/^[[:space:]]*//' || true)"
+dyn_boost_line="$(grep -h "Notebook Dynamic Boost:" /proc/driver/nvidia/gpus/*/power 2>/dev/null | head -n 1 || true)"
+rtd3_control=""
 rtd3_runtime=""
 for d in /sys/bus/pci/devices/*; do
     if [[ -f "$d/vendor" && "$(cat "$d/vendor" 2>/dev/null)" == "0x10de" ]] && \
        [[ -f "$d/class" ]] && grep -qE '^0x030(000|200)$' "$d/class" 2>/dev/null; then
+        rtd3_control="$(cat "$d/power/control" 2>/dev/null || true)"
         rtd3_runtime="$(cat "$d/power/runtime_status" 2>/dev/null || true)"
         break
     fi
@@ -141,10 +144,26 @@ for pkg in xorg-x11-drv-nvidia-power xorg-x11-drv-nvidia-libs.i686 intel-media-d
     rpm -q "$pkg" >/dev/null 2>&1 || missing_3+=("$pkg")
 done
 
+[[ "$rtd3_control" == "auto" ]] || missing_3+=("RTD3 power/control=${rtd3_control:-n/a}")
+grep -qi "Enabled (fine-grained)" <<< "$rtd3_line" || missing_3+=("RTD3 fine-grained не активен")
+if grep -qi "Supported" <<< "$dyn_boost_line"; then
+    systemctl is-active --quiet nvidia-powerd.service 2>/dev/null || missing_3+=("nvidia-powerd не активен")
+fi
+if command -v vulkaninfo >/dev/null 2>&1; then
+    vulkan_sum="$(run_as_user vulkaninfo --summary 2>/dev/null || true)"
+    grep -qi "Intel" <<< "$vulkan_sum" || missing_3+=("Vulkan: нет Intel")
+    grep -qi "NVIDIA" <<< "$vulkan_sum" || missing_3+=("Vulkan: нет NVIDIA")
+fi
+if [[ "$(id -un)" == "$TARGET_USER" && -n "${DISPLAY:-}" && -x /usr/local/bin/nvgame ]] && command -v glxinfo >/dev/null 2>&1; then
+    glx_out="$(NVGAME_NO_HUD=1 /usr/local/bin/nvgame glxinfo 2>/dev/null || true)"
+    grep -qi "NVIDIA Corporation" <<< "$glx_out" \
+        || missing_3+=("nvgame не переключил OpenGL на NVIDIA")
+fi
+
 if [[ ${#missing_3[@]} -eq 0 ]]; then
-    ok " 3. Графический стек активен (NVIDIA + Power + 32-bit libs + intel-media-driver + Vulkan)"
+    ok " 3. Графический стек активен (NVIDIA + RTD3 + Dynamic Boost + Vulkan + офлоад nvgame)"
 else
-    fail " 3. Отсутствуют компоненты графики: ${missing_3[*]}" "3"
+    fail " 3. Проблемы графического стека: ${missing_3[*]}" "3"
 fi
 
 # 4. ZRAM
@@ -196,26 +215,42 @@ fi
 # 8. Лимит логов journald
 [[ -f /etc/systemd/journald.conf.d/99-size-limit.conf ]] && ok " 8. Лимит размера логов systemd-journald (150 МБ) настроен" || fail " 8. Лимит логов journald не применён" "8"
 
-# 9. Кодеки FFmpeg, Bluetooth-аудио и VA-API
+# 9. Кодеки FFmpeg, Bluetooth-аудио и живой VA-API
 missing_9=()
 command -v ffmpeg >/dev/null 2>&1 || missing_9+=("ffmpeg")
 for pkg in ffmpeg libfreeaptx libldac fdk-aac; do
     rpm -q "$pkg" >/dev/null 2>&1 || missing_9+=("$pkg")
 done
 (rpm -q libva-nvidia-driver >/dev/null 2>&1 || rpm -q nvidia-vaapi-driver >/dev/null 2>&1) || missing_9+=("libva-nvidia-driver")
+if command -v vainfo >/dev/null 2>&1; then
+    vainfo_out="$(run_as_user vainfo 2>/dev/null || run_as_user vainfo --display drm 2>/dev/null || true)"
+    (grep -qi "Intel iHD" <<< "$vainfo_out" && grep -q "VAEntrypointVLD" <<< "$vainfo_out") \
+        || missing_9+=("VA-API Intel iHD не активен")
+fi
 if [[ ${#missing_9[@]} -eq 0 ]]; then
-    ok " 9. Полные кодеки FFmpeg, Bluetooth-кодеки (aptx/ldac/aac) и VA-API NVIDIA установлены"
+    ok " 9. Кодеки FFmpeg, Bluetooth-кодеки (aptx/ldac/aac) и живой VA-API (Intel iHD + NVIDIA) работают"
 else
-    fail " 9. Не установлены: ${missing_9[*]}" "9"
+    fail " 9. Проблемы с кодеками / VA-API: ${missing_9[*]}" "9"
 fi
 
-# 10. PipeWire
-grep -q "default.clock.rate = 48000" "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" 2>/dev/null && \
-    ok "10. Конфигурация PipeWire (48000 Гц) создана" || fail "10. Отсутствует или неверно настроен конфиг PipeWire" "10"
+# 10. PipeWire (конфиг + живая частота 48000 Гц)
+pw_cfg_ok=0
+pw_live_ok=1
+grep -q "default.clock.rate = 48000" "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" 2>/dev/null && pw_cfg_ok=1
+target_uid="$(id -u "$TARGET_USER" 2>/dev/null || true)"
+if [[ -n "$target_uid" && -S "/run/user/${target_uid}/pipewire-0" ]] && command -v pw-metadata >/dev/null 2>&1; then
+    pw_meta_out="$(run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" pw-metadata -n settings 2>/dev/null || true)"
+    grep -qE "key:'clock\.rate'[[:space:]]+value:'48000'" <<< "$pw_meta_out" || pw_live_ok=0
+fi
+if [[ "$pw_cfg_ok" -eq 1 && "$pw_live_ok" -eq 1 ]]; then
+    ok "10. PipeWire настроен и реально работает на частоте 48000 Гц"
+else
+    fail "10. Конфигурация PipeWire отсутствует или не применилась частота 48000 Гц" "10"
+fi
 
 # 11. Игровое окружение, враппер nvgame и утилиты
 missing_11=()
-for b in steam gamemoderun mangohud nvtop btop git kate adb; do
+for b in steam gamemoderun mangohud git kate adb; do
     command -v "$b" >/dev/null 2>&1 || missing_11+=("$b")
 done
 [[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")
@@ -232,22 +267,24 @@ fi
 grep -qE '^[[:space:]]*gamemode([[:space:]]|$)' "$USER_HOME/.config/MangoHud/MangoHud.conf" 2>/dev/null \
     || missing_11+=("MangoHud.conf: нет gamemode")
 if [[ ${#missing_11[@]} -eq 0 ]]; then
-    ok "11. Игровое окружение (Steam, GameMode, MangoHud, nvgame) и утилиты (nvtop, btop, Git, Kate, ADB) установлены"
+    ok "11. Игровое окружение (Steam, GameMode, MangoHud, nvgame) и утилиты (Git, Kate, ADB) установлены"
 else
     fail "11. Не найдены/не настроены: ${missing_11[*]}" "11"
 fi
 
-# 12. Блокировка iTCO_wdt и сохранность blacklist nouveau/nova_core в GRUB
+# 12. Блокировка iTCO_wdt и сохранность blacklist nouveau/nova_core во всех ядрах GRUB
 if grep -qE '^[[:space:]]*blacklist[[:space:]]+iTCO_wdt([[:space:]]|$)' /etc/modprobe.d/watchdog.conf 2>/dev/null && \
    grep -qE '^[[:space:]]*install[[:space:]]+iTCO_wdt[[:space:]]+/bin/true([[:space:]]|$)' /etc/modprobe.d/watchdog.conf 2>/dev/null && \
    ! grep -q "^iTCO_wdt[[:space:]]" <<< "$LSMOD_OUT" && \
+   ! sudo grubby --info=ALL 2>/dev/null | grep -q "iTCO_wdt" && \
+   sudo grubby --info=DEFAULT 2>/dev/null | grep -q "modprobe.blacklist=nouveau" && \
    grep -qE '(^|[[:space:]])modprobe\.blacklist=[^[:space:]]*nouveau' /proc/cmdline 2>/dev/null; then
-    ok "12. Таймер iTCO_wdt заблокирован (modprobe.d + выгружен), blacklist nouveau в GRUB цел"
+    ok "12. Таймер iTCO_wdt заблокирован (modprobe.d + выгружен), во всех ядрах GRUB чисто и blacklist nouveau цел"
 else
-    fail "12. Модуль iTCO_wdt не заблокирован или повреждён modprobe.blacklist=nouveau в GRUB" "12"
+    fail "12. Модуль iTCO_wdt не заблокирован, остался в grubby или повреждён modprobe.blacklist=nouveau" "12"
 fi
 
-# 13. Терминал Konsole, Fish, Starship, Wayland и Nano
+# 13. Терминал Konsole, Fish (синтаксис + дефолтный шелл), Starship, Wayland и Nano
 FONTS_LIST="$(run_as_user fc-list : family 2>/dev/null || true)"
 FISH_PROFILE="$USER_HOME/.local/share/konsole/Fish.profile"
 missing_13=()
@@ -258,23 +295,33 @@ grep -qE "^Font=JetBrainsMono Nerd Font,[0-9]+," "$FISH_PROFILE" 2>/dev/null || 
 grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_LIST" || missing_13+=("шрифт JetBrainsMono Nerd Font")
 [[ -f "$USER_HOME/.config/environment.d/wayland.conf" ]] || missing_13+=("wayland.conf")
 command -v fish >/dev/null 2>&1 || missing_13+=("fish")
+[[ -f "$USER_HOME/.config/fish/config.fish" ]] || missing_13+=("config.fish")
+if [[ -f "$USER_HOME/.config/fish/config.fish" ]] && command -v fish >/dev/null 2>&1; then
+    run_as_user fish -n "$USER_HOME/.config/fish/config.fish" >/dev/null 2>&1 || missing_13+=("синтаксис config.fish")
+fi
+[[ "$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f7)" == "/usr/bin/fish" ]] || missing_13+=("шелл пользователя != /usr/bin/fish")
 command -v starship >/dev/null 2>&1 || missing_13+=("starship")
 [[ -f "$USER_HOME/.nanorc" ]] || missing_13+=("~/.nanorc")
 
 if [[ ${#missing_13[@]} -eq 0 ]]; then
-    ok "13. Терминал и Wayland: Konsole (Fish + Newbl1nk + Nerd Font), Starship, Nano и wayland.conf настроены"
+    ok "13. Терминал и Wayland: Konsole, Fish (синтаксис + дефолтный шелл), Starship, Nano и wayland.conf настроены"
 else
     fail "13. Не хватает/не настроено: ${missing_13[*]}" "13"
 fi
 
-# 14. DAMX и linuwu_sense
-if (command -v DAMX >/dev/null 2>&1 || [[ -x /usr/bin/DAMX ]]) && \
-   grep -q "^linuwu_sense[[:space:]]" <<< "$LSMOD_OUT" && \
-   [[ -d /usr/src/linuwu-sense ]] && \
-   systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null; then
-    ok "14. Div Acer Manager Max (DAMX), linuwu_sense и автопересборка на новом ядре активны"
+# 14. DAMX, демон, sysfs и linuwu_sense
+missing_14=()
+(command -v DAMX >/dev/null 2>&1 || [[ -x /usr/bin/DAMX ]]) || missing_14+=("DAMX")
+grep -q "^linuwu_sense[[:space:]]" <<< "$LSMOD_OUT" || missing_14+=("модуль linuwu_sense")
+[[ -d /usr/src/linuwu-sense ]] || missing_14+=("/usr/src/linuwu-sense")
+systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null || missing_14+=("linuwu-sense-rebuild.service")
+systemctl is-active --quiet damx-daemon.service 2>/dev/null || missing_14+=("damx-daemon.service не активен")
+[[ -d /sys/devices/platform/acer-wmi/nitro_sense ]] || missing_14+=("sysfs nitro_sense")
+
+if [[ ${#missing_14[@]} -eq 0 ]]; then
+    ok "14. Div Acer Manager Max (DAMX + демон + sysfs), linuwu_sense и автопересборка на новом ядре активны"
 else
-    fail "14. DAMX, модуль linuwu_sense или служба автопересборки не активны" "14"
+    fail "14. Проблемы DAMX: ${missing_14[*]}" "14"
 fi
 
 # 15. Службы systemd
