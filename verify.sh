@@ -143,7 +143,7 @@ elif command -v nvidia-smi >/dev/null 2>&1 && (nvidia-smi -L >/dev/null 2>&1 || 
     nvidia_ok=1
 fi
 [[ "$nvidia_ok" -eq 1 ]] || missing_3+=("модуль nvidia")
-for pkg in xorg-x11-drv-nvidia-power xorg-x11-drv-nvidia-libs.i686 intel-media-driver vulkan-loader vulkan-tools mesa-demos; do
+for pkg in xorg-x11-drv-nvidia-power xorg-x11-drv-nvidia-cuda xorg-x11-drv-nvidia-libs.i686 intel-media-driver vulkan-loader vulkan-loader.i686 mesa-vulkan-drivers.i686 vulkan-tools mesa-demos; do
     rpm -q "$pkg" >/dev/null 2>&1 || missing_3+=("$pkg")
 done
 
@@ -152,6 +152,9 @@ grep -qi "Enabled (fine-grained)" <<< "$rtd3_line" || missing_3+=("RTD3 fine-gra
 if grep -qi "Supported" <<< "$dyn_boost_line"; then
     systemctl is-active --quiet nvidia-powerd.service 2>/dev/null || missing_3+=("nvidia-powerd не активен")
 fi
+for svc in nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service; do
+    systemctl is-enabled --quiet "$svc" 2>/dev/null || missing_3+=("$svc")
+done
 if command -v vulkaninfo >/dev/null 2>&1; then
     vulkan_sum="$(run_as_user vulkaninfo --summary 2>/dev/null || true)"
     grep -qi "Intel" <<< "$vulkan_sum" || missing_3+=("Vulkan: нет Intel")
@@ -231,7 +234,7 @@ fi
 # 9. Кодеки FFmpeg, Bluetooth-аудио и живой VA-API
 missing_9=()
 command -v ffmpeg >/dev/null 2>&1 || missing_9+=("ffmpeg")
-for pkg in ffmpeg libfreeaptx libldac fdk-aac; do
+for pkg in ffmpeg libfreeaptx libldac fdk-aac gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav; do
     rpm -q "$pkg" >/dev/null 2>&1 || missing_9+=("$pkg")
 done
 (rpm -q libva-nvidia-driver >/dev/null 2>&1 || rpm -q nvidia-vaapi-driver >/dev/null 2>&1) || missing_9+=("libva-nvidia-driver")
@@ -266,6 +269,12 @@ missing_11=()
 for b in steam gamemoderun mangohud git kate adb gh; do
     command -v "$b" >/dev/null 2>&1 || missing_11+=("$b")
 done
+for pkg in gamemode.i686 mangohud.i686 hunspell-ru; do
+    rpm -q "$pkg" >/dev/null 2>&1 || missing_11+=("$pkg")
+done
+if command -v flatpak >/dev/null 2>&1; then
+    flatpak remotes --columns=name 2>/dev/null | grep -qx "flathub" || missing_11+=("flatpak: нет flathub")
+fi
 [[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")
 if [[ -x /usr/local/bin/nvgame ]]; then
     grep -q 'DXVK_STATE_CACHE_PATH="$HOME/.cache/dxvk"' /usr/local/bin/nvgame 2>/dev/null \
@@ -324,7 +333,9 @@ if [[ -f "$USER_HOME/.config/fish/config.fish" ]] && command -v fish >/dev/null 
 fi
 [[ "$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f7)" == "/usr/bin/fish" ]] || missing_13+=("шелл пользователя != /usr/bin/fish")
 command -v starship >/dev/null 2>&1 || missing_13+=("starship")
+[[ -f "$USER_HOME/.config/starship.toml" ]] || missing_13+=("starship.toml")
 [[ -f "$USER_HOME/.nanorc" ]] || missing_13+=("~/.nanorc")
+sudo test -f /root/.nanorc 2>/dev/null || missing_13+=("/root/.nanorc")
 
 if [[ ${#missing_13[@]} -eq 0 ]]; then
     ok "13. Терминал и Wayland: Konsole, Fish (синтаксис + дефолтный шелл), Starship, Nano и wayland.conf настроены"
