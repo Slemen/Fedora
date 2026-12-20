@@ -263,7 +263,7 @@ fi
 
 # 11. Игровой стек (Steam + Intel iGPU, группа gamemode, nvgame 10G, MangoHud, исключение Baloo)
 missing_11=()
-for b in steam gamemoderun mangohud git kate adb; do
+for b in steam gamemoderun mangohud git kate adb gh; do
     command -v "$b" >/dev/null 2>&1 || missing_11+=("$b")
 done
 [[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")

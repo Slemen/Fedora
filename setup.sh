@@ -507,7 +507,6 @@ EOF
 
     sudo mkdir -p /etc/NetworkManager/conf.d
     echo -e "[connection]\nwifi.powersave = 2" | sudo tee /etc/NetworkManager/conf.d/wifi-powersave-off.conf > /dev/null
-    sudo systemctl restart NetworkManager
 
     echo -e "\n${YELLOW}[6/8] Правила udev для ntsync (MODE=0666)...${NC}"
     echo 'KERNEL=="ntsync", MODE="0666"' | sudo tee /etc/udev/rules.d/99-gaming-optimizations.rules > /dev/null
@@ -578,7 +577,7 @@ step_2_software_and_env() {
 
     echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, MangoHud, превью и словарей...${NC}"
     sudo dnf install -y steam gamemode mangohud fish kate android-tools hunspell-ru unzip \
-        ffmpegthumbs kdegraphics-thumbnailers
+        ffmpegthumbs kdegraphics-thumbnailers gh
     for p32 in gamemode.i686 mangohud.i686; do sudo dnf install -y "$p32" 2>/dev/null || true; done
     sudo dnf install -y nano-default-editor 2>/dev/null || sudo dnf install -y nano 2>/dev/null || true
     if getent group gamemode >/dev/null 2>&1; then sudo usermod -aG gamemode "$TARGET_USER"; fi
