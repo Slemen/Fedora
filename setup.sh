@@ -447,7 +447,7 @@ step_1_base_and_nvidia() {
     sudo dnf install -y rpmfusion-free-appstream-data rpmfusion-nonfree-appstream-data || true
     sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1 || true
 
-    echo -e "\n${YELLOW}[3/8] Локаль, часовой пояс, обновление и Snapper...${NC}"
+    echo -e "\n${YELLOW}[3/8] Локаль, часовой пояс, обновление, Snapper и fstrim...${NC}"
     configure_locale_and_timezone
     run_inhibited sudo dnf upgrade -y --refresh
     sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions git
@@ -462,7 +462,7 @@ step_1_base_and_nvidia() {
     if ! sudo snapper -c root get-config 2>/dev/null | grep -E "ALLOW_USERS.*\b${TARGET_USER}\b" >/dev/null; then
         sudo snapper -c root set-config ALLOW_USERS="$TARGET_USER"
     fi
-    sudo systemctl enable --now snapper-cleanup.timer
+    sudo systemctl enable --now snapper-cleanup.timer fstrim.timer
     sudo systemctl disable --now snapper-timeline.timer 2>/dev/null || true
     configure_snapper_dnf_hook
 
@@ -509,8 +509,8 @@ EOF
     echo -e "[connection]\nwifi.powersave = 2" | sudo tee /etc/NetworkManager/conf.d/wifi-powersave-off.conf > /dev/null
     sudo systemctl restart NetworkManager
 
-    echo -e "\n${YELLOW}[6/8] Правила udev для ntsync...${NC}"
-    echo 'KERNEL=="ntsync", MODE="0660", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/99-gaming-optimizations.rules > /dev/null
+    echo -e "\n${YELLOW}[6/8] Правила udev для ntsync (MODE=0666)...${NC}"
+    echo 'KERNEL=="ntsync", MODE="0666"' | sudo tee /etc/udev/rules.d/99-gaming-optimizations.rules > /dev/null
     sudo udevadm control --reload-rules && sudo udevadm trigger
 
     echo -e "\n${YELLOW}[7/8] Ограничение системных логов journald (150 МБ)...${NC}"
@@ -576,7 +576,7 @@ step_2_software_and_env() {
     sudo dnf install -y --setopt=allow_vendor_change=1 gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav libfreeaptx libldac fdk-aac
     sudo dnf install -y libva-nvidia-driver 2>/dev/null || sudo dnf install -y nvidia-vaapi-driver 2>/dev/null || true
 
-    echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, MangoHud, мониторинга, превью и словарей...${NC}"
+    echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, MangoHud, превью и словарей...${NC}"
     sudo dnf install -y steam gamemode mangohud fish kate android-tools hunspell-ru unzip \
         ffmpegthumbs kdegraphics-thumbnailers
     for p32 in gamemode.i686 mangohud.i686; do sudo dnf install -y "$p32" 2>/dev/null || true; done
@@ -651,11 +651,8 @@ if not replaced:
 p.write_text("\n".join(out) + "\n", encoding="utf-8")
 PY
         fi
-        local target_uid; target_uid="$(id -u "$TARGET_USER" 2>/dev/null || true)"
-        if [[ -n "$target_uid" && -S "/run/user/${target_uid}/bus" ]]; then
-            run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" \
-                systemctl --user restart kde-baloo.service 2>/dev/null || true
-        fi
+        run_as_user balooctl6 disable 2>/dev/null || true
+        run_as_user balooctl6 enable 2>/dev/null || true
     fi
 
     backup_user_file "$USER_HOME/.config/MangoHud/MangoHud.conf"

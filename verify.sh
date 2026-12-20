@@ -91,7 +91,7 @@ if [[ "$dnf_cfg_ok" -eq 0 ]] && grep -q "^\[main\]" /etc/dnf/dnf.conf 2>/dev/nul
 fi
 [[ "$dnf_cfg_ok" -eq 1 ]] && has_rpmfusion_repo && ok " 1. DNF5 настроен ([main], defaultyes, IPv4, 5 потоков) и репозитории RPM Fusion подключены" || fail " 1. Настройки DNF5 или репозитории RPM Fusion не активны" "1"
 
-# 2. Btrfs Assistant, Snapper (ALLOW_USERS) и автоснимки DNF5
+# 2. Btrfs Assistant, Snapper (ALLOW_USERS), автоснимки DNF5 и таймер fstrim
 snapper_user_ok=0
 snapper_cfg_exists=0
 if sudo test -f /etc/snapper/configs/root; then
@@ -111,10 +111,13 @@ if [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]] && \
     snapper_hook_ok=1
 fi
 
-if command -v btrfs-assistant >/dev/null 2>&1 && [[ "$snapper_cfg_exists" -eq 1 && "$snapper_user_ok" -eq 1 && "$snapper_hook_ok" -eq 1 ]] && systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null; then
-    ok " 2. Btrfs Assistant, Snapper (root + ALLOW_USERS), таймер очистки и рабочий хук DNF5 настроены"
+if command -v btrfs-assistant >/dev/null 2>&1 && \
+   [[ "$snapper_cfg_exists" -eq 1 && "$snapper_user_ok" -eq 1 && "$snapper_hook_ok" -eq 1 ]] && \
+   systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null && \
+   systemctl is-enabled --quiet fstrim.timer 2>/dev/null; then
+    ok " 2. Btrfs Assistant, Snapper (root + ALLOW_USERS), автоснимки DNF5 и таймеры (snapper + fstrim) настроены"
 else
-    fail " 2. Btrfs Assistant, Snapper, ALLOW_USERS, таймер или хук DNF5 не настроены" "2"
+    fail " 2. Btrfs Assistant, Snapper, ALLOW_USERS, хук DNF5 или таймеры (snapper/fstrim) не настроены" "2"
 fi
 
 # 3. Графический стек (NVIDIA + RTD3 + Dynamic Boost + Vulkan + nvgame офлоад)
@@ -155,9 +158,12 @@ if command -v vulkaninfo >/dev/null 2>&1; then
     grep -qi "NVIDIA" <<< "$vulkan_sum" || missing_3+=("Vulkan: нет NVIDIA")
 fi
 if [[ "$(id -un)" == "$TARGET_USER" && -n "${DISPLAY:-}" && -x /usr/local/bin/nvgame ]] && command -v glxinfo >/dev/null 2>&1; then
-    glx_out="$(NVGAME_NO_HUD=1 /usr/local/bin/nvgame glxinfo 2>/dev/null || true)"
-    grep -qi "NVIDIA Corporation" <<< "$glx_out" \
-        || missing_3+=("nvgame не переключил OpenGL на NVIDIA")
+    glx_out="$(NVGAME_NO_HUD=1 /usr/local/bin/nvgame glxinfo -B 2>/dev/null || true)"
+    if ! grep -qi "NVIDIA Corporation" <<< "$glx_out"; then
+        sleep 1.5
+        glx_out="$(NVGAME_NO_HUD=1 /usr/local/bin/nvgame glxinfo -B 2>/dev/null || true)"
+    fi
+    grep -qi "NVIDIA Corporation" <<< "$glx_out" || missing_3+=("nvgame не переключил OpenGL на NVIDIA")
 fi
 
 if [[ ${#missing_3[@]} -eq 0 ]]; then
@@ -200,11 +206,18 @@ else
     fail " 6. Твики sysctl не совпали: ${missing_6[*]}" "6"
 fi
 
-# 7. NTSYNC
+# 7. NTSYNC (модуль, udev-правила и права доступа пользователю без root)
+ntsync_access_ok=0
+if run_as_user test -r /dev/ntsync -a -w /dev/ntsync 2>/dev/null; then
+    ntsync_access_ok=1
+fi
+
 if [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && grep -q "ntsync" /etc/udev/rules.d/99-gaming-optimizations.rules && \
    ([[ -f /etc/modules-load.d/ntsync.conf ]] || [[ -f /usr/lib/modules-load.d/ntsync.conf ]]); then
-    if [[ -c /dev/ntsync ]]; then
-        ok " 7. NTSYNC: udev-правила применены, /dev/ntsync доступен"
+    if [[ -c /dev/ntsync && "$ntsync_access_ok" -eq 1 ]]; then
+        ok " 7. NTSYNC: модуль активен, udev-правила применены, /dev/ntsync доступен пользователю без root"
+    elif [[ -c /dev/ntsync ]]; then
+        fail " 7. NTSYNC: /dev/ntsync создан, но у пользователя нет прав записи (проверьте MODE=\"0666\" в udev)" "7"
     else
         ok " 7. NTSYNC: настроен (udev + modules-load), /dev/ntsync появится при первом запуске игры"
     fi
@@ -248,7 +261,7 @@ else
     fail "10. Конфигурация PipeWire отсутствует или не применилась частота 48000 Гц" "10"
 fi
 
-# 11. Игровое окружение, враппер nvgame и утилиты
+# 11. Игровой стек (Steam + Intel iGPU, группа gamemode, nvgame 10G, MangoHud, исключение Baloo)
 missing_11=()
 for b in steam gamemoderun mangohud git kate adb; do
     command -v "$b" >/dev/null 2>&1 || missing_11+=("$b")
@@ -266,10 +279,18 @@ if [[ -x /usr/local/bin/nvgame ]]; then
 fi
 grep -qE '^[[:space:]]*gamemode([[:space:]]|$)' "$USER_HOME/.config/MangoHud/MangoHud.conf" 2>/dev/null \
     || missing_11+=("MangoHud.conf: нет gamemode")
+
+# Дополнительные проверки игрового окружения
+id -Gn "$TARGET_USER" 2>/dev/null | grep -qw "gamemode" || missing_11+=("пользователь не в группе gamemode")
+grep -q "PrefersNonDefaultGPU=false" "$USER_HOME/.local/share/applications/steam.desktop" 2>/dev/null \
+    || missing_11+=("steam.desktop: нет PrefersNonDefaultGPU=false")
+grep -qiE 'exclude folders.*Steam' "$USER_HOME/.config/baloofilerc" 2>/dev/null \
+    || missing_11+=("baloofilerc: Steam не в исключениях")
+
 if [[ ${#missing_11[@]} -eq 0 ]]; then
-    ok "11. Игровое окружение (Steam, GameMode, MangoHud, nvgame) и утилиты (Git, Kate, ADB) установлены"
+    ok "11. Игровой стек активен (Steam + Intel iGPU, группа gamemode, nvgame 10G, MangoHud, Baloo)"
 else
-    fail "11. Не найдены/не настроены: ${missing_11[*]}" "11"
+    fail "11. Не найдены/не настроены компоненты игр: ${missing_11[*]}" "11"
 fi
 
 # 12. Блокировка iTCO_wdt и сохранность blacklist nouveau/nova_core во всех ядрах GRUB
@@ -294,6 +315,8 @@ grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null
 grep -qE "^Font=JetBrainsMono Nerd Font,[0-9]+," "$FISH_PROFILE" 2>/dev/null || missing_13+=("шрифт в Fish.profile")
 grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_LIST" || missing_13+=("шрифт JetBrainsMono Nerd Font")
 [[ -f "$USER_HOME/.config/environment.d/wayland.conf" ]] || missing_13+=("wayland.conf")
+grep -q "ELECTRON_OZONE_PLATFORM_HINT=auto" "$USER_HOME/.config/environment.d/wayland.conf" 2>/dev/null \
+    || missing_13+=("ELECTRON_OZONE_PLATFORM_HINT в wayland.conf")
 command -v fish >/dev/null 2>&1 || missing_13+=("fish")
 [[ -f "$USER_HOME/.config/fish/config.fish" ]] || missing_13+=("config.fish")
 if [[ -f "$USER_HOME/.config/fish/config.fish" ]] && command -v fish >/dev/null 2>&1; then
