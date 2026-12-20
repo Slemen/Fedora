@@ -1189,6 +1189,27 @@ esac
 
 # --- 6. ГЛАВНОЕ МЕНЮ ---
 
+DIM='\033[2m'
+
+pad_col() {
+    local text="$1" width="$2"
+    local plain pad
+    plain="$(printf '%b' "$text" | sed -E 's/\x1b\[[0-9;]*m//g')"
+    pad=$(( width - ${#plain} ))
+    [[ $pad -lt 0 ]] && pad=0
+    printf '%b%*s' "$text" "$pad" ""
+}
+
+lr_row() {
+    local left="$1" right="$2" width=74
+    local lp rp gap
+    lp="$(printf '%b' "$left" | sed -E 's/\x1b\[[0-9;]*m//g')"
+    rp="$(printf '%b' "$right" | sed -E 's/\x1b\[[0-9;]*m//g')"
+    gap=$(( width - ${#lp} - ${#rp} ))
+    [[ $gap -lt 1 ]] && gap=1
+    printf "  %b%*s%b\n" "$left" "$gap" "" "$right"
+}
+
 while true; do
     clear
     running_kver="$(uname -r)"
@@ -1198,16 +1219,37 @@ while true; do
     free_root="$(df -P -h / 2>/dev/null | awk 'NR==2 {print $4}' || echo 'н/д')"
     power_info="$(get_power_info)"
     snap_info="$(get_snapper_info)"
-    sys_uptime="$(get_uptime)"
+
+    nv_drv_ver=""
+    [[ -r /sys/module/nvidia/version ]] && nv_drv_ver="$(awk '{print $1}' /sys/module/nvidia/version 2>/dev/null || true)"
+    nv_drv_short="${nv_drv_ver%.*}"
+    gpu_pm=""
+    for _d in /sys/bus/pci/devices/*; do
+        if [[ -f "$_d/vendor" && "$(cat "$_d/vendor" 2>/dev/null)" == "0x10de" ]] && \
+           [[ -f "$_d/class" ]] && grep -qE '^0x030(000|200)$' "$_d/class" 2>/dev/null; then
+            gpu_pm="$(cat "$_d/power/runtime_status" 2>/dev/null || true)"
+            break
+        fi
+    done
 
     s1_ok=0
     rpm -q akmod-nvidia >/dev/null 2>&1 && [[ -f /etc/sysctl.d/99-nitro-tweaks.conf ]] && [[ -f /etc/snapper/configs/root ]] && s1_ok=1
-    S1="[ ]"; gpu_status="${RED}NVIDIA (нет)${NC}"
+    S1="[ ]"; gpu_val="${RED}нет${NC}"
     if [[ $s1_ok -eq 1 ]]; then
         if (lsmod 2>/dev/null | grep -E '^nvidia(_drm|_modeset)?[[:space:]]' >/dev/null || (command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1)) && [[ "$running_kver" == "$latest_kver" ]]; then
-            S1="${GREEN}[✓]${NC}"; gpu_status="${GREEN}RTX 3050 (активна)${NC}"
+            S1="${GREEN}[✓]${NC}"
+            ver_note=""
+            [[ -n "$nv_drv_short" ]] && ver_note=" ${DIM}· ${nv_drv_short}${NC}"
+            pm_note=""
+            if [[ "$gpu_pm" == "suspended" ]]; then
+                pm_note=" ${DIM}(спит)${NC}"
+            elif [[ "$gpu_pm" == "active" ]]; then
+                pm_note=" ${DIM}(активна)${NC}"
+            fi
+            gpu_val="${GREEN}RTX 3050${NC}${ver_note}${pm_note}"
         else
-            S1="${YELLOW}[↻]${NC}"; gpu_status="${YELLOW}RTX 3050 (ждёт ребут)${NC}"
+            S1="${YELLOW}[↻]${NC}"
+            gpu_val="${YELLOW}RTX 3050 · ждёт ребут${NC}"
         fi
     fi
 
@@ -1228,12 +1270,12 @@ while true; do
 
     s3_ok=0
     (command -v DAMX >/dev/null 2>&1 || [[ -x /usr/bin/DAMX ]]) && [[ -d /usr/src/linuwu-sense ]] && s3_ok=1
-    S3="[ ]"; damx_status="${RED}DAMX (нет)${NC}"
+    S3="[ ]"; damx_val="${RED}нет${NC}"
     if [[ $s3_ok -eq 1 ]]; then
         if lsmod 2>/dev/null | grep "^linuwu_sense[[:space:]]" >/dev/null; then
-            S3="${GREEN}[✓]${NC}"; damx_status="${GREEN}DAMX (активен)${NC}"
+            S3="${GREEN}[✓]${NC}"; damx_val="${GREEN}активен${NC}"
         else
-            S3="${YELLOW}[↻]${NC}"; damx_status="${YELLOW}DAMX (ждёт ребут)${NC}"
+            S3="${YELLOW}[↻]${NC}"; damx_val="${YELLOW}ждёт ребут${NC}"
         fi
     fi
 
@@ -1245,11 +1287,11 @@ while true; do
         [[ "$v_raw" == *"|"* ]] && v_kver="${v_raw#*|}"
         if [[ "$v_score" =~ ^([0-9]+)/([0-9]+)$ ]]; then
             if [[ -n "$v_kver" && "$v_kver" != "$running_kver" ]]; then
-                S4="${YELLOW}[!]${NC}"; verify_note=" ${YELLOW}(${v_score}, другое ядро)${NC}"
+                S4="${YELLOW}[!]${NC}"; verify_note="          ${YELLOW}${v_score}, другое ядро${NC}"
             elif [[ "${BASH_REMATCH[1]}" -eq "${BASH_REMATCH[2]}" ]]; then
-                S4="${GREEN}[✓]${NC}"; verify_note=" ${GREEN}(${v_score} OK)${NC}"
+                S4="${GREEN}[✓]${NC}"; verify_note="          ${GREEN}${v_score} OK${NC}"
             else
-                S4="${YELLOW}[!]${NC}"; verify_note=" ${YELLOW}(${v_score})${NC}"
+                S4="${YELLOW}[!]${NC}"; verify_note="          ${YELLOW}${v_score}${NC}"
             fi
         fi
     fi
@@ -1269,35 +1311,59 @@ while true; do
 
     prog_bar=""
     for ((i=1; i<=4; i++)); do
-        if [[ $i -le $done_count ]]; then prog_bar+="${GREEN}■${NC}"; else prog_bar+="${YELLOW}□${NC}"; fi
+        if [[ $i -le $done_count ]]; then prog_bar+="${GREEN}■${NC}"; else prog_bar+="${DIM}□${NC}"; fi
     done
+
+    if [[ "$done_count" -eq 4 ]]; then
+        sys_badge="${GREEN}Система готова${NC}"
+    elif [[ "$running_kver" != "$latest_kver" || "$S1" == *"↻"* || "$S3" == *"↻"* ]]; then
+        sys_badge="${YELLOW}Нужна перезагрузка${NC}"
+    elif [[ "$S4" == *"!"* ]]; then
+        sys_badge="${YELLOW}Есть замечания${NC}"
+    else
+        sys_badge="${DIM}В процессе настройки${NC}"
+    fi
 
     kver_clean="${running_kver%.x86_64}"
     if [[ "$running_kver" == "$latest_kver" ]]; then
-        kernel_info="${GREEN}Ядро ${kver_clean} (OK)${NC}"
+        kernel_val="${GREEN}${kver_clean} (OK)${NC}"
     else
-        kernel_info="${YELLOW}Ядро ${kver_clean} (ждёт ребут)${NC}"
+        kernel_val="${YELLOW}${kver_clean} (ждёт ребут)${NC}"
     fi
 
-    echo -e "${CYAN}==========================================================================${NC}"
-    echo -e "  ${GREEN}ACER NITRO V15-51${NC}  ${CYAN}•${NC}  ${CYAN}FEDORA ${fedora_rel} KDE${NC}"
-    echo -e "${CYAN}==========================================================================${NC}"
-    echo -e "  ${CYAN}Система :${NC} ${kernel_info} ${CYAN}•${NC} Диск: ${GREEN}${free_root}${NC} ${CYAN}•${NC} Питание: ${power_info}"
-    echo -e "  ${CYAN}Железо  :${NC} ${gpu_status} ${CYAN}•${NC} ${damx_status} ${CYAN}•${NC} Снимок: ${snap_info}"
-    echo -e "  ${CYAN}Прогресс:${NC} [${prog_bar}] ${GREEN}${done_count}${NC} из 4 этапов ${CYAN}•${NC} Время работы: ${CYAN}${sys_uptime}${NC}"
-    echo -e "${CYAN}--------------------------------------------------------------------------${NC}"
-    echo -e "  ${GREEN}1)${NC} ${S1} Этап 1: Базовая система, Snapper, NVIDIA, Wi-Fi"
-    echo -e "  ${GREEN}2)${NC} ${S2} Этап 2: Кодеки, Steam, GameMode, MangoHud, nvgame"
-    echo -e "  ${GREEN}3)${NC} ${S3} Этап 3: Div Acer Manager Max (DAMX — кулеры и батарея)"
-    echo -e "  ${CYAN}4)${NC} ${S4} Этап 4: Диагностика системы (16 пунктов)${verify_note}"
+    if [[ "$snap_info" == *"нет"* ]]; then
+        snap_val="$snap_info"
+    elif [[ "$snap_info" == *"активен"* ]]; then
+        snap_val="${GREEN}готов${NC} ${DIM}(Btrfs)${NC}"
+    else
+        snap_val="${snap_info} ${DIM}(Btrfs)${NC}"
+    fi
+
+    power_val="${power_info/ (/ · }"
+    power_val="${power_val/)/}"
+
+    h_line="$(repeat_char '─' 74)"
+
+    lr_row "${GREEN}ACER NITRO V15-51${NC}" "${CYAN}FEDORA ${fedora_rel} KDE${NC}"
+    echo -e "  ${DIM}${CYAN}${h_line}${NC}"
+    printf "  %s  %s\n" "$(pad_col "${DIM}Ядро   ${NC} ${kernel_val}" 37)" "$(pad_col "${DIM}GPU    ${NC} ${gpu_val}" 35)"
+    printf "  %s  %s\n" "$(pad_col "${DIM}Диск   ${NC} ${free_root} ${DIM}свободно${NC}" 37)" "$(pad_col "${DIM}DAMX   ${NC} ${damx_val}" 35)"
+    printf "  %s  %s\n" "$(pad_col "${DIM}Snapper${NC} ${snap_val}" 37)" "$(pad_col "${DIM}Питание${NC} ${power_val}" 35)"
+    echo -e "  ${DIM}${CYAN}${h_line}${NC}"
+    lr_row "${DIM}Прогресс${NC}  ${prog_bar}  ${GREEN}${done_count}${NC}${DIM}/4${NC}" "$sys_badge"
     echo -e ""
-    echo -e "  ${YELLOW}5)${NC} ${S5} Режим «База + Софт» (Этапы 1+2 подряд)"
-    echo -e "  ${YELLOW}6)${NC}     Перезагрузить ноутбук"
+    echo -e "  ${GREEN}1)${NC} ${S1} Базовая система   ${DIM}RPM Fusion · Snapper · NVIDIA · sysctl${NC}"
+    echo -e "  ${GREEN}2)${NC} ${S2} Игровой стек      ${DIM}Кодеки · Steam · GameMode · MangoHud · nvgame${NC}"
+    echo -e "  ${GREEN}3)${NC} ${S3} Acer DAMX         ${DIM}Кулеры · профили питания · лимит батареи${NC}"
+    echo -e "  ${CYAN}4)${NC} ${S4} Диагностика       ${DIM}Проверка всех 16 узлов${NC}${verify_note}"
+    echo -e ""
+    echo -e "  ${YELLOW}5)${NC} ${S5} База + Софт       ${DIM}Этапы 1 и 2 подряд${NC}"
+    echo -e "  ${YELLOW}6)${NC}     Перезагрузка      ${DIM}Мягкий ребут через KDE${NC}"
     echo -e "  ${RED}0)${NC}     Выход"
-    echo -e "${CYAN}--------------------------------------------------------------------------${NC}"
-    echo -e "  Статусы: ${GREEN}[✓]${NC} готово   ${YELLOW}[!]${NC} замечания   ${YELLOW}[↻]${NC} нужен ребут   [ ] не выполнено"
-    echo -e "  Хоткеи : RShift+F12 (MangoHud) • nvgame %command% (Steam) • upd (обновление)"
-    echo -e "${CYAN}==========================================================================${NC}"
+    echo -e ""
+    echo -e "  ${DIM}[✓] готово  [!] замечания  [↻] нужен ребут  [ ] не выполнено${NC}"
+    echo -e "  ${DIM}RShift+F12 MangoHud · nvgame %command% Steam · upd обновление${NC}"
+    echo -e ""
     read -rp "  Выберите действие [0-6]: " choice </dev/tty || exit 0
     choice="${choice//[[:space:]]/}"
 
