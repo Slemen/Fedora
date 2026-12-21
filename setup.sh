@@ -1326,30 +1326,40 @@ while true; do
 
     kver_clean="${running_kver%.x86_64}"
     if [[ "$running_kver" == "$latest_kver" ]]; then
-        kernel_val="${GREEN}${kver_clean} (OK)${NC}"
+        kernel_val="${GREEN}${kver_clean}${NC} ${DIM}(OK)${NC}"
     else
         kernel_val="${YELLOW}${kver_clean} (ждёт ребут)${NC}"
     fi
 
-    if [[ "$snap_info" == *"нет"* ]]; then
-        snap_val="$snap_info"
+    if [[ ! -f /etc/snapper/configs/root ]]; then
+        snap_val="${RED}нет${NC}"
+    elif [[ "$snap_info" == *"нет"* ]]; then
+        snap_val="${YELLOW}0 снимков${NC}"
     elif [[ "$snap_info" == *"активен"* ]]; then
         snap_val="${GREEN}готов${NC} ${DIM}(Btrfs)${NC}"
     else
         snap_val="${snap_info} ${DIM}(Btrfs)${NC}"
     fi
 
-    power_val="${power_info/ (/ · }"
-    power_val="${power_val/)/}"
+    if [[ "$power_info" == *"СЕТЬ ("* ]]; then
+        bat_part="${power_info#*СЕТЬ (}"
+        bat_part="${bat_part%)*}"
+        power_val="${GREEN}СЕТЬ${NC} ${DIM}· ${bat_part}${NC}"
+    elif [[ "$power_info" == *"АКБ ("* ]]; then
+        power_val="${power_info/ (/ · }"
+        power_val="${power_val/)/}"
+    else
+        power_val="$power_info"
+    fi
 
     h_line="$(repeat_char '─' 74)"
 
     lr_row "${GREEN}ACER NITRO V15-51${NC}" "${CYAN}FEDORA ${fedora_rel} KDE${NC}"
-    echo -e "  ${DIM}${CYAN}${h_line}${NC}"
+    echo -e "  ${DIM}${h_line}${NC}"
     printf "  %s  %s\n" "$(pad_col "${DIM}Ядро   ${NC} ${kernel_val}" 37)" "$(pad_col "${DIM}GPU    ${NC} ${gpu_val}" 35)"
-    printf "  %s  %s\n" "$(pad_col "${DIM}Диск   ${NC} ${free_root} ${DIM}свободно${NC}" 37)" "$(pad_col "${DIM}DAMX   ${NC} ${damx_val}" 35)"
+    printf "  %s  %s\n" "$(pad_col "${DIM}Диск   ${NC} ${GREEN}${free_root}${NC} ${DIM}свободно${NC}" 37)" "$(pad_col "${DIM}DAMX   ${NC} ${damx_val}" 35)"
     printf "  %s  %s\n" "$(pad_col "${DIM}Snapper${NC} ${snap_val}" 37)" "$(pad_col "${DIM}Питание${NC} ${power_val}" 35)"
-    echo -e "  ${DIM}${CYAN}${h_line}${NC}"
+    echo -e "  ${DIM}${h_line}${NC}"
     lr_row "${DIM}Прогресс${NC}  ${prog_bar}  ${GREEN}${done_count}${NC}${DIM}/4${NC}" "$sys_badge"
     echo -e ""
     echo -e "  ${GREEN}1)${NC} ${S1} Базовая система   ${DIM}RPM Fusion · Snapper · NVIDIA · sysctl${NC}"
@@ -1361,7 +1371,7 @@ while true; do
     echo -e "  ${YELLOW}6)${NC}     Перезагрузка      ${DIM}Мягкий ребут через KDE${NC}"
     echo -e "  ${RED}0)${NC}     Выход"
     echo -e ""
-    echo -e "  ${DIM}[✓] готово  [!] замечания  [↻] нужен ребут  [ ] не выполнено${NC}"
+    echo -e "  ${GREEN}[✓]${NC} ${DIM}готово${NC}  ${YELLOW}[!]${NC} ${DIM}замечания${NC}  ${YELLOW}[↻]${NC} ${DIM}нужен ребут${NC}  ${DIM}[ ] не выполнено${NC}"
     echo -e "  ${DIM}RShift+F12 MangoHud · nvgame %command% Steam · upd обновление${NC}"
     echo -e ""
     read -rp "  Выберите действие [0-6]: " choice </dev/tty || exit 0
