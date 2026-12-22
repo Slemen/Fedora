@@ -553,7 +553,7 @@ EOF
 
 step_2_software_and_env() {
     echo -e "${CYAN}======================================================================${NC}"
-    echo -e "${CYAN}  ЭТАП 2: КОДЕКИ, STEAM, GAMEMODE, NVGAME И ТЕРМИНАЛ (NITRO V15-51)   ${NC}"
+    echo -e "${CYAN}  ЭТАП 2: КОДЕКИ, STEAM, NVGAME И ТЕРМИНАЛ (NITRO V15-51)             ${NC}"
     echo -e "${CYAN}======================================================================${NC}"
     check_network
     if ! has_rpmfusion_repo; then
@@ -575,12 +575,11 @@ step_2_software_and_env() {
     sudo dnf install -y --setopt=allow_vendor_change=1 gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav libfreeaptx libldac fdk-aac
     sudo dnf install -y libva-nvidia-driver 2>/dev/null || sudo dnf install -y nvidia-vaapi-driver 2>/dev/null || true
 
-    echo -e "\n${YELLOW}[2/5] Установка Steam, GameMode, MangoHud, превью и словарей...${NC}"
-    sudo dnf install -y steam gamemode mangohud fish kate android-tools hunspell-ru unzip \
+    echo -e "\n${YELLOW}[2/5] Установка Steam, MangoHud, превью и словарей...${NC}"
+    sudo dnf install -y steam mangohud fish kate android-tools hunspell-ru unzip \
         ffmpegthumbs kdegraphics-thumbnailers gh
-    for p32 in gamemode.i686 mangohud.i686; do sudo dnf install -y "$p32" 2>/dev/null || true; done
+    sudo dnf install -y mangohud.i686 2>/dev/null || true
     sudo dnf install -y nano-default-editor 2>/dev/null || sudo dnf install -y nano 2>/dev/null || true
-    if getent group gamemode >/dev/null 2>&1; then sudo usermod -aG gamemode "$TARGET_USER"; fi
     ensure_local_repo
 
     local steam_desktop="$USER_HOME/.local/share/applications/steam.desktop"
@@ -675,7 +674,6 @@ vram
 ram
 vulkan_driver
 wine
-gamemode
 EOF
 
     sudo tee /usr/local/bin/nvgame > /dev/null << 'EOF'
@@ -705,9 +703,7 @@ export PROTON_ENABLE_NVAPI=1
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" "$DXVK_STATE_CACHE_PATH" 2>/dev/null || true
 
 if [[ "${NVGAME_NO_HUD:-0}" != "1" ]] && command -v mangohud >/dev/null 2>&1; then
-    if command -v gamemoderun >/dev/null 2>&1; then exec gamemoderun mangohud "$@"; else exec mangohud "$@"; fi
-elif command -v gamemoderun >/dev/null 2>&1; then
-    exec gamemoderun "$@"
+    exec mangohud "$@"
 else
     exec "$@"
 fi
@@ -1259,7 +1255,7 @@ while true; do
        [[ -f "$USER_HOME/.config/starship.toml" ]] && \
        [[ -f "$USER_HOME/.config/environment.d/wayland.conf" ]]; then
         s2_ok=1
-        for b in fish steam gamemoderun mangohud; do
+        for b in fish steam mangohud; do
             command -v "$b" >/dev/null 2>&1 || { s2_ok=0; break; }
         done
     fi
@@ -1363,7 +1359,7 @@ while true; do
     lr_row "${DIM}Прогресс${NC}  ${prog_bar}  ${GREEN}${done_count}${NC}${DIM}/4${NC}" "$sys_badge"
     echo -e ""
     echo -e "  ${GREEN}1)${NC} ${S1} Базовая система   ${DIM}RPM Fusion · Snapper · NVIDIA · sysctl${NC}"
-    echo -e "  ${GREEN}2)${NC} ${S2} Игровой стек      ${DIM}Кодеки · Steam · GameMode · MangoHud · nvgame${NC}"
+    echo -e "  ${GREEN}2)${NC} ${S2} Игровой стек      ${DIM}Кодеки · Steam · MangoHud · nvgame${NC}"
     echo -e "  ${GREEN}3)${NC} ${S3} Acer DAMX         ${DIM}Кулеры · профили питания · лимит батареи${NC}"
     echo -e "  ${CYAN}4)${NC} ${S4} Диагностика       ${DIM}Проверка всех 16 узлов${NC}${verify_note}"
     echo -e ""

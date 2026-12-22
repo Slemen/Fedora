@@ -265,12 +265,12 @@ else
     fail "10. Конфигурация PipeWire отсутствует или не применилась частота 48000 Гц" "10"
 fi
 
-# 11. Игровой стек (Steam + Intel iGPU, группа gamemode, nvgame 10G, MangoHud, исключение Baloo)
+# 11. Игровой стек (Steam + Intel iGPU, nvgame 10G, MangoHud, исключение Baloo)
 missing_11=()
-for b in steam gamemoderun mangohud git kate adb gh; do
+for b in steam mangohud git kate adb gh; do
     command -v "$b" >/dev/null 2>&1 || missing_11+=("$b")
 done
-for pkg in gamemode.i686 mangohud.i686 hunspell-ru; do
+for pkg in mangohud.i686 hunspell-ru; do
     rpm -q "$pkg" >/dev/null 2>&1 || missing_11+=("$pkg")
 done
 if command -v flatpak >/dev/null 2>&1; then
@@ -287,18 +287,14 @@ if [[ -x /usr/local/bin/nvgame ]]; then
     grep -q 'mangohud' /usr/local/bin/nvgame 2>/dev/null \
         || missing_11+=("nvgame: нет mangohud")
 fi
-grep -qE '^[[:space:]]*gamemode([[:space:]]|$)' "$USER_HOME/.config/MangoHud/MangoHud.conf" 2>/dev/null \
-    || missing_11+=("MangoHud.conf: нет gamemode")
 
-# Дополнительные проверки игрового окружения
-id -Gn "$TARGET_USER" 2>/dev/null | grep -qw "gamemode" || missing_11+=("пользователь не в группе gamemode")
 grep -q "PrefersNonDefaultGPU=false" "$USER_HOME/.local/share/applications/steam.desktop" 2>/dev/null \
     || missing_11+=("steam.desktop: нет PrefersNonDefaultGPU=false")
 grep -qiE 'exclude folders.*Steam' "$USER_HOME/.config/baloofilerc" 2>/dev/null \
     || missing_11+=("baloofilerc: Steam не в исключениях")
 
 if [[ ${#missing_11[@]} -eq 0 ]]; then
-    ok "11. Игровой стек активен (Steam + Intel iGPU, группа gamemode, nvgame 10G, MangoHud, Baloo)"
+    ok "11. Игровой стек активен (Steam + Intel iGPU, nvgame 10G, MangoHud, Baloo)"
 else
     fail "11. Не найдены/не настроены компоненты игр: ${missing_11[*]}" "11"
 fi
