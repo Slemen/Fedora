@@ -11,11 +11,11 @@
 * [Быстрый запуск и порядок установки](#быстрый-запуск-и-порядок-установки)
 * [Часть I. Чек-лист установки и настройки (`setup.sh` и `verify.sh`)](#часть-i-чек-лист-установки-и-настройки-setupsh-и-verifysh)
   * [Этап 1: Базовая настройка, Snapper, NVIDIA + Power, Wi-Fi и udev (`setup.sh --step1`)](#этап-1-базовая-настройка-snapper-nvidia--power-wi-fi-и-udev-setupsh---step1)
-  * [Этап 2: Кодеки, Steam, GameMode, MangoHud, nvgame и терминал (`setup.sh --step2`)](#этап-2-кодеки-steam-gamemode-mangohud-nvgame-и-терминал-setupsh---step2)
+  * [Этап 2: Кодеки, Steam, MangoHud, nvgame и терминал (`setup.sh --step2`)](#этап-2-кодеки-steam-mangohud-nvgame-и-терминал-setupsh---step2)
   * [Этап 3: Управление ноутбуком Acer Nitro V15-51 (`setup.sh --step3`)](#этап-3-управление-ноутбуком-acer-nitro-v15-51-setupsh---step3)
   * [Этап 4: Финальная диагностика (`verify.sh`)](#этап-4-финальная-диагностика-verifysh)
 * [Часть II. Шпаргалка полезных команд](#часть-ii-шпаргалка-полезных-команд)
-  * [1. Игры, мониторинг GPU и Steam (NVIDIA + GameMode + MangoHud)](#1-игры-мониторинг-gpu-и-steam-nvidia--gamemode--mangohud)
+  * [1. Игры, мониторинг GPU и Steam (NVIDIA + MangoHud)](#1-игры-мониторинг-gpu-и-steam-nvidia--mangohud)
   * [2. Управление ноутбуком (Div Acer Manager Max — DAMX)](#2-управление-ноутбуком-div-acer-manager-max--damx)
   * [3. Снимки системы Btrfs (Btrfs Assistant + Snapper)](#3-снимки-системы-btrfs-btrfs-assistant--snapper)
   * [4. Обслуживание системы, ядро и алиасы Fish](#4-обслуживание-системы-ядро-и-алиасы-fish)
@@ -94,14 +94,14 @@
 * [ ] **1.8. Системное обслуживание и журналы:** ограничение размера логов `systemd-journald` до 150 МБ (`RuntimeMaxUse=50M`) и надёжная блокировка аппаратного таймера `iTCO_wdt` (через `modprobe.d`, выгрузку модуля и очистку старого следа `iTCO_wdt` из аргументов ядра через `grubby --remove-args`, с сохранением `modprobe.blacklist=nouveau,nova_core`).
 * [ ] **1.9. Сводка, ручная перезагрузка и первый снимок:** вывод итоговой сводки этапа (версия драйвера, `BBR+CAKE`, путь к репо и статус Snapper), уведомление о необходимости перезагрузки и создание первого эталонного снимка в **Btrfs Assistant (вкладка Snapper → New)**.
 
-### Этап 2: Кодеки, Steam, GameMode, MangoHud, nvgame и терминал (`setup.sh --step2`)
+### Этап 2: Кодеки, Steam, MangoHud, nvgame и терминал (`setup.sh --step2`)
 
 *Логика: проверка сети и RPM Fusion → мультимедиа и VA-API → игровой и базовый софт → настройка подсистем (Flathub, Wayland, PipeWire, Baloo, MangoHud) → игровой враппер → настройка оболочки и терминала → сводка и запрос перезагрузки.*
 
 * [ ] **2.1. Мультимедиа-стек:** замена `ffmpeg-free` на полный `ffmpeg` (с `--setopt=allow_vendor_change=1`; если `ffmpeg` уже установлен — шаг пропускается), установка кодеков GStreamer (`gstreamer1-plugins-bad-freeworld`, `gstreamer1-plugins-ugly`, `gstreamer1-plugin-libav`), Bluetooth-кодеков (`libfreeaptx`, `libldac`, `fdk-aac`) и драйвера аппаратного декодирования `libva-nvidia-driver` (с fallback на `nvidia-vaapi-driver`).
-* [ ] **2.2. Игровой софт, превью и утилиты:** установка `steam` (с созданием пользовательского ярлыка `~/.local/share/applications/steam.desktop` с `PrefersNonDefaultGPU=false` и обновлением кэша `kbuildsycoca6`, если файл ещё не существует — пользовательский оверлей не перезаписывается), `gamemode` и `mangohud` (включая 32-битные `gamemode.i686` и `mangohud.i686`, с добавлением пользователя в группу `gamemode`), превью для Dolphin (`ffmpegthumbs`, `kdegraphics-thumbnailers`), базовых утилит (`fish`, `kate`, `android-tools`, `unzip`, `gh`, `nano-default-editor`/`nano`), словаря `hunspell-ru` и проверка наличия локального репозитория.
-* [ ] **2.3. Подсистемы рабочего стола, Wayland, звука и MangoHud:** подключение системного репозитория Flathub, включение нативного Wayland для Electron-приложений (`~/.config/environment.d/wayland.conf` с `ELECTRON_OZONE_PLATFORM_HINT=auto`), настройка частоты дискретизации PipeWire (`default.clock.rate = 48000`), исключение каталога `~/.local/share/Steam/` из индексатора KDE Baloo (внутри секции `[General]` файла `baloofilerc` с сохранением уже исключённых папок и перезапуском через `balooctl6 disable` / `enable`) и создание конфигурации `~/.config/MangoHud/MangoHud.conf` (оверлей скрыт при старте через `no_display`, вызывается клавишами **Правый Shift + F12**, отображает FPS, время кадра, температуры GPU/CPU, VRAM/RAM, драйвер Vulkan, Wine/Proton и статус `gamemode`).
-* [ ] **2.4. Игровой враппер `/usr/local/bin/nvgame`:** создание скрипта (с проверкой аргументов, защитой от запуска от `root` и запуском через `gamemoderun mangohud`, с возможностью отключить HUD через `NVGAME_NO_HUD=1`) для запуска игр на дискретной NVIDIA (`__VK_LAYER_NV_optimus=NVIDIA_only`, `DXVK_ENABLE_NVAPI=1`, `PROTON_ENABLE_NVAPI=1`) с кэшем шейдеров до 10 ГБ для NVIDIA (`~/.cache/nvidia/GLCache`), Mesa (`MESA_SHADER_CACHE_MAX_SIZE=10G`) и DXVK (`~/.cache/dxvk`) без автоочистки. Параметры запуска в Steam: `nvgame %command%`.
+* [ ] **2.2. Игровой софт, превью и утилиты:** установка `steam` (с созданием пользовательского ярлыка `~/.local/share/applications/steam.desktop` с `PrefersNonDefaultGPU=false` и обновлением кэша `kbuildsycoca6`, если файл ещё не существует — пользовательский оверлей не перезаписывается) и `mangohud` (включая 32-битный `mangohud.i686`), превью для Dolphin (`ffmpegthumbs`, `kdegraphics-thumbnailers`), базовых утилит (`fish`, `kate`, `android-tools`, `unzip`, `gh`, `nano-default-editor`/`nano`), словаря `hunspell-ru` и проверка наличия локального репозитория.
+* [ ] **2.3. Подсистемы рабочего стола, Wayland, звука и MangoHud:** подключение системного репозитория Flathub, включение нативного Wayland для Electron-приложений (`~/.config/environment.d/wayland.conf` с `ELECTRON_OZONE_PLATFORM_HINT=auto`), настройка частоты дискретизации PipeWire (`default.clock.rate = 48000`), исключение каталога `~/.local/share/Steam/` из индексатора KDE Baloo (внутри секции `[General]` файла `baloofilerc` с сохранением уже исключённых папок и перезапуском через `balooctl6 disable` / `enable`) и создание конфигурации `~/.config/MangoHud/MangoHud.conf` (оверлей скрыт при старте через `no_display`, вызывается клавишами **Правый Shift + F12**, отображает FPS, время кадра, температуры GPU/CPU, VRAM/RAM, драйвер Vulkan и Wine/Proton).
+* [ ] **2.4. Игровой враппер `/usr/local/bin/nvgame`:** создание скрипта (с проверкой аргументов, защитой от запуска от `root` и запуском через `mangohud`, с возможностью отключить HUD через `NVGAME_NO_HUD=1`) для запуска игр на дискретной NVIDIA (`__VK_LAYER_NV_optimus=NVIDIA_only`, `DXVK_ENABLE_NVAPI=1`, `PROTON_ENABLE_NVAPI=1`) с кэшем шейдеров до 10 ГБ для NVIDIA (`~/.cache/nvidia/GLCache`), Mesa (`MESA_SHADER_CACHE_MAX_SIZE=10G`) и DXVK (`~/.cache/dxvk`) без автоочистки. Параметры запуска в Steam: `nvgame %command%`.
 * [ ] **2.5. Терминал, оболочка Fish и редакторы:** прямая надёжная установка Starship и шрифта JetBrainsMono Nerd Font (10 pt) из официальных релизов GitHub (с таймаутами подключения и автоповтором `--retry 2`, контекстом SELinux `restorecon` и автоочисткой временных файлов), настройка Fish (проверка `command -q starship` и защита от рекурсии `_starship_fish_prompt`; функция `upd` для DNF5 + Flatpak, функция `rtd3` для проверки статуса сна RTX 3050, алиасы `clean`, `gpuinfo`; индикатор времени выполнения команд слева перед промптом), смена оболочки пользователя на `/usr/bin/fish` через `usermod`, настройка Konsole (профиль `Fish` + цветовая схема `Newbl1nk`) и Nano (`~/.nanorc` и `/root/.nanorc`).
 * [ ] **2.6. Сводка и перезагрузка:** вывод итогов этапа (`ffmpeg`, параметры Steam, Wayland/превью, оболочка) и запрос ручной перезагрузки перед переходом к Этапу 3.
 
@@ -119,20 +119,20 @@
 *Логика: запуск от обычного пользователя → проверка Secure Boot и ядра → детальный аудит 16 пунктов конфигурации с сохранением статуса → расширенная аппаратная сводка.*
 
 * [ ] **4.1. Проверка среды запуска, Secure Boot и ядра:** скрипт запускается от обычного пользователя (можно вызывать через пункт 4 меню `setup.sh` — при отсутствии локального файла он автоматически загрузится с GitHub), выводит предупреждение при активном Secure Boot, запрашивает `sudo` для чтения системных конфигураций и сверяет текущее ядро (`uname -r`) со старшим установленным пакетом `kernel-core`.
-* [ ] **4.2. Детальный аудит 16 пунктов конфигурации:** проверка DNF5 (`dnf5 --dump-main-config`) и RPM Fusion; Btrfs Assistant, Snapper (`ALLOW_USERS`), хука DNF5 (`libdnf5-plugin-actions`, `snapper.actions`, `dnf-snapper-{pre,post}`) и таймеров `snapper-cleanup.timer` + `fstrim.timer`; графического стека (NVIDIA + `power` + `cuda` + `libs.i686` + `intel-media-driver` + Vulkan `x86_64`/`i686` + `mesa-vulkan-drivers.i686`, службы сна `nvidia-{suspend,hibernate,resume}`, `rtd3_control == auto`, `Enabled (fine-grained)`, Dynamic Boost → `nvidia-powerd` active, `vulkaninfo --summary` для Intel + NVIDIA и `nvgame glxinfo -B` без `SIGPIPE` с повтором через `1.5с`); ZRAM; CAKE + BBR и `wifi.powersave = 2`; всех 6 параметров `sysctl`; `ntsync` (udev, `modules-load` и реальные права чтения/записи у пользователя без `root`); лимита `journald`; кодеков (`ffmpeg`, Bluetooth, 3 плагина GStreamer, `libva-nvidia-driver`) и живого VA-API (`vainfo`: `Intel iHD` + `VAEntrypointVLD`); PipeWire (`pw-metadata -n settings`: `clock.rate = 48000` в живой сессии); игрового стека (`steam`, `gamemoderun` + группа `gamemode` + `gamemode.i686`, `mangohud` + `mangohud.i686` + `MangoHud.conf`, `nvgame` с `MESA_SHADER_CACHE_MAX_SIZE=10G`, `steam.desktop` с `PrefersNonDefaultGPU=false`, исключение Steam в `baloofilerc`, `git`, `kate`, `adb`, `gh`, `hunspell-ru`, `flathub`); блокировки `iTCO_wdt` (`modprobe.d`, `lsmod`, отсутствие во всех записях `grubby --info=ALL`) и сохранности `modprobe.blacklist=nouveau`; Konsole/Fish (`fish -n config.fish` и шелл пользователя `/usr/bin/fish`)/Starship (`starship` + `starship.toml`)/Nano (`~/.nanorc` + `/root/.nanorc`)/`wayland.conf` (`ELECTRON_OZONE_PLATFORM_HINT=auto`); DAMX (`damx-daemon.service` active + `/sys/devices/platform/acer-wmi/nitro_sense`) и `linuwu_sense`; упавших служб systemd; локалей `ru_RU` / `uk_UA` и `Europe/Kyiv`. Ожидаемый результат: `УСПЕШНО: 16 | ОШИБОК: 0` (код выхода `0`).
+* [ ] **4.2. Детальный аудит 16 пунктов конфигурации:** проверка DNF5 (`dnf5 --dump-main-config`) и RPM Fusion; Btrfs Assistant, Snapper (`ALLOW_USERS`), хука DNF5 (`libdnf5-plugin-actions`, `snapper.actions`, `dnf-snapper-{pre,post}`) и таймеров `snapper-cleanup.timer` + `fstrim.timer`; графического стека (NVIDIA + `power` + `cuda` + `libs.i686` + `intel-media-driver` + Vulkan `x86_64`/`i686` + `mesa-vulkan-drivers.i686`, службы сна `nvidia-{suspend,hibernate,resume}`, `rtd3_control == auto`, `Enabled (fine-grained)`, Dynamic Boost → `nvidia-powerd` active, `vulkaninfo --summary` для Intel + NVIDIA и `nvgame glxinfo -B` без `SIGPIPE` с повтором через `1.5с`); ZRAM; CAKE + BBR и `wifi.powersave = 2`; всех 6 параметров `sysctl`; `ntsync` (udev, `modules-load` и реальные права чтения/записи у пользователя без `root`); лимита `journald`; кодеков (`ffmpeg`, Bluetooth, 3 плагина GStreamer, `libva-nvidia-driver`) и живого VA-API (`vainfo`: `Intel iHD` + `VAEntrypointVLD`); PipeWire (`pw-metadata -n settings`: `clock.rate = 48000` в живой сессии); игрового стека (`steam`, `mangohud` + `mangohud.i686`, `nvgame` с `MESA_SHADER_CACHE_MAX_SIZE=10G`, `steam.desktop` с `PrefersNonDefaultGPU=false`, исключение Steam в `baloofilerc`, `git`, `kate`, `adb`, `gh`, `hunspell-ru`, `flathub`); блокировки `iTCO_wdt` (`modprobe.d`, `lsmod`, отсутствие во всех записях `grubby --info=ALL`) и сохранности `modprobe.blacklist=nouveau`; Konsole/Fish (`fish -n config.fish` и шелл пользователя `/usr/bin/fish`)/Starship (`starship` + `starship.toml`)/Nano (`~/.nanorc` + `/root/.nanorc`)/`wayland.conf` (`ELECTRON_OZONE_PLATFORM_HINT=auto`); DAMX (`damx-daemon.service` active + `/sys/devices/platform/acer-wmi/nitro_sense`) и `linuwu_sense`; упавших служб systemd; локалей `ru_RU` / `uk_UA` и `Europe/Kyiv`. Ожидаемый результат: `УСПЕШНО: 16 | ОШИБОК: 0` (код выхода `0`).
 * [ ] **4.3. Сохранение статуса и расширенная аппаратная сводка:** запись результата и версии ядра в `~/.cache/fedora_verify_last.status` (`<успешно>/<всего>|<ядро>`) для индикатора в меню и вывод сводки: ядро, ФС (`btrfs`, свободное место и статус `fstrim.timer`), модель и температура накопителя `NVMe` (через `hwmon`), видеокарта с режимом `RTD3` и реальным состоянием сна (`[suspended]`/`[active]`, чтение строго до вызова `nvidia-smi`), объём и сжатие `ZRAM`, реальный статус энергосбережения `Wi-Fi` через `iw` (`off`), профиль питания ОС (`powerprofilesctl`), статус Secure Boot и модуля `linuwu_sense`.
 
 ## Часть II. Шпаргалка полезных команд
 
-### 1. Игры, мониторинг GPU и Steam (NVIDIA + GameMode + MangoHud)
+### 1. Игры, мониторинг GPU и Steam (NVIDIA + MangoHud)
 
-* Запуск игры на дискретной NVIDIA с GameMode, MangoHud (`no_display`) и кэшем шейдеров 10 ГБ (параметры запуска в Steam):
+* Запуск игры на дискретной NVIDIA с MangoHud (`no_display`) и кэшем шейдеров 10 ГБ (параметры запуска в Steam):
 
   ```text
   nvgame %command%
   ```
 
-  *(Экран при старте чистый; **Правый Shift + F12** включает/скрывает оверлей с FPS, температурами и `GAMEMODE ON`. Для полного отключения MangoHud в конкретной игре: `NVGAME_NO_HUD=1 nvgame %command%`.)*
+  *(Экран при старте чистый; **Правый Shift + F12** включает/скрывает оверлей с FPS и температурами. Для полного отключения MangoHud в конкретной игре: `NVGAME_NO_HUD=1 nvgame %command%`.)*
 
 * Быстрая проверка сна дискретной видеокарты RTX 3050 без её пробуждения:
 
@@ -141,14 +141,6 @@
   ```
 
   *(Ожидаемый результат в простое: `NVIDIA (0000:01:00.0): suspended`.)*
-
-* Проверка активности GameMode (выполнять при запущенной игре):
-
-  ```fish
-  gamemoded -s
-  ```
-
-  *(Ожидаемый ответ: `gamemode is active`.)*
 
 * Проверка загрузки видеокарты NVIDIA и списка запущенных игр:
 
@@ -296,16 +288,31 @@
   curl -fsSL "https://raw.githubusercontent.com/Slemen/Fedora/main/setup.sh?t=$(date +%s)" -o /tmp/setup.sh && bash /tmp/setup.sh
   ```
 
-* Первичная авторизация GitHub на чистой системе (для `git push` по HTTPS):
+* Первичная настройка Git и авторизация GitHub после переустановки ОС (`gh` уже ставится на Этапе 2):
 
   ```fish
+  git config --global user.name "Slemen"
+  git config --global user.email "slemen@ukr.net"
+  git config --global init.defaultBranch main
   gh auth login
   ```
 
-* Отправка обновлений из локальной папки `~/Документы/Fedora` на GitHub:
+* Отправка локальных изменений из папки `~/Документы/Fedora` на GitHub:
 
   ```fish
-  cd ~/Документы/Fedora && git status && git add . && git commit -m "Update setup.sh, verify.sh and README.md" && git push origin main
+  cd ~/Документы/Fedora && git status -s && git add . && git commit -m "Update setup.sh, verify.sh and README.md" && git push
+  ```
+
+* Если правки уже вносились прямо на сайте GitHub (сначала подтянуть изменения):
+
+  ```fish
+  cd ~/Документы/Fedora && git pull --rebase && git push
+  ```
+
+* Фиксация прав `+x` (`100755`) при добавлении нового `.sh`-скрипта в репозиторий:
+
+  ```fish
+  chmod +x скрипт.sh && git update-index --chmod=+x скрипт.sh
   ```
 
 ## Часть III. Известные особенности и откат системы
