@@ -75,16 +75,6 @@ repeat_char() {
     printf '%s' "$out"
 }
 
-get_uptime() {
-    local ut; ut="$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo 0)"
-    local d=$(( ut / 86400 ))
-    local h=$(( (ut % 86400) / 3600 ))
-    local m=$(( (ut % 3600) / 60 ))
-    if [[ $d -gt 0 ]]; then printf '%dд %dч' "$d" "$h"
-    elif [[ $h -gt 0 ]]; then printf '%dч %dм' "$h" "$m"
-    else printf '%d мин' "$m"; fi
-}
-
 wait_for_dnf_lock() {
     local max_wait=120 dnf_wait=0
     while pgrep -x "dnf" >/dev/null 2>&1 || pgrep -x "dnf5" >/dev/null 2>&1; do
@@ -368,7 +358,6 @@ LC_MEASUREMENT=uk_UA.UTF-8
 [Translations]
 LANGUAGE=ru:uk:en_US
 EOF
-    run_as_user rm -f "$USER_HOME/.config/plasma-locale-settings.sh"
 }
 
 configure_snapper_allow_users() {
@@ -436,18 +425,17 @@ step_1_base_and_nvidia() {
     init_sudo_keepalive
     local start_ts=$SECONDS
 
-    echo -e "\n${YELLOW}[1/8] Настройка DNF5 ([main], defaultyes, IPv4, 5 потоков)...${NC}"
+    echo -e "\n${YELLOW}[1/7] Настройка DNF5 ([main], defaultyes, IPv4, 5 потоков)...${NC}"
     sudo dnf5 config-manager setopt defaultyes=True ip_resolve=4 max_parallel_downloads=5
 
-    echo -e "\n${YELLOW}[2/8] Подключение RPM Fusion (Free и Nonfree)...${NC}"
+    echo -e "\n${YELLOW}[2/7] Подключение RPM Fusion (Free и Nonfree)...${NC}"
     local fedora_ver; fedora_ver=$(rpm -E %fedora)
     sudo dnf install -y \
         "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${fedora_ver}.noarch.rpm" \
         "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${fedora_ver}.noarch.rpm"
     sudo dnf install -y rpmfusion-free-appstream-data rpmfusion-nonfree-appstream-data || true
-    sudo dnf config-manager setopt fedora-cisco-openh264.enabled=1 || true
 
-    echo -e "\n${YELLOW}[3/8] Локаль, часовой пояс, обновление, Snapper и fstrim...${NC}"
+    echo -e "\n${YELLOW}[3/7] Локаль, часовой пояс, обновление и Snapper...${NC}"
     configure_locale_and_timezone
     run_inhibited sudo dnf upgrade -y --refresh
     sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions git
@@ -462,11 +450,11 @@ step_1_base_and_nvidia() {
     if ! sudo snapper -c root get-config 2>/dev/null | grep -E "ALLOW_USERS.*\b${TARGET_USER}\b" >/dev/null; then
         sudo snapper -c root set-config ALLOW_USERS="$TARGET_USER"
     fi
-    sudo systemctl enable --now snapper-cleanup.timer fstrim.timer
+    sudo systemctl enable --now snapper-cleanup.timer
     sudo systemctl disable --now snapper-timeline.timer 2>/dev/null || true
     configure_snapper_dnf_hook
 
-    echo -e "\n${YELLOW}[4/8] Установка драйвера NVIDIA, Power/Sleep, CUDA, Vulkan и intel-media-driver...${NC}"
+    echo -e "\n${YELLOW}[4/7] Установка драйвера NVIDIA, Power/Sleep, CUDA, Vulkan и intel-media-driver...${NC}"
     run_inhibited sudo dnf install -y \
         kernel-devel akmod-nvidia xorg-x11-drv-nvidia-power xorg-x11-drv-nvidia-cuda xorg-x11-drv-nvidia-libs.i686 \
         vulkan-loader vulkan-loader.i686 mesa-vulkan-drivers.i686 vulkan-tools mesa-demos intel-media-driver
@@ -484,14 +472,12 @@ EOF
     fi
     wait_nvidia_akmod
 
-    echo -e "\n${YELLOW}[5/8] Применение ядерных твиков sysctl (CAKE + BBR) и Wi-Fi...${NC}"
+    echo -e "\n${YELLOW}[5/7] Применение ядерных твиков sysctl (CAKE + BBR) и Wi-Fi...${NC}"
     sudo tee /etc/modules-load.d/network-tuning.conf > /dev/null << 'EOF'
 tcp_bbr
 sch_cake
 EOF
-    echo "ntsync" | sudo tee /etc/modules-load.d/ntsync.conf > /dev/null
     sudo modprobe -a tcp_bbr sch_cake
-    sudo modprobe ntsync 2>/dev/null || true
 
     sudo tee /etc/sysctl.d/99-nitro-tweaks.conf > /dev/null << 'EOF'
 vm.swappiness = 180
@@ -508,16 +494,12 @@ EOF
     sudo mkdir -p /etc/NetworkManager/conf.d
     echo -e "[connection]\nwifi.powersave = 2" | sudo tee /etc/NetworkManager/conf.d/wifi-powersave-off.conf > /dev/null
 
-    echo -e "\n${YELLOW}[6/8] Правила udev для ntsync (MODE=0666)...${NC}"
-    echo 'KERNEL=="ntsync", MODE="0666"' | sudo tee /etc/udev/rules.d/99-gaming-optimizations.rules > /dev/null
-    sudo udevadm control --reload-rules && sudo udevadm trigger
-
-    echo -e "\n${YELLOW}[7/8] Ограничение системных логов journald (150 МБ)...${NC}"
+    echo -e "\n${YELLOW}[6/7] Ограничение системных логов journald (150 МБ)...${NC}"
     sudo mkdir -p /etc/systemd/journald.conf.d
     echo -e "[Journal]\nSystemMaxUse=150M\nRuntimeMaxUse=50M" | sudo tee /etc/systemd/journald.conf.d/99-size-limit.conf > /dev/null
     sudo systemctl restart systemd-journald
 
-    echo -e "\n${YELLOW}[8/8] Блокировка аппаратного таймера iTCO_wdt...${NC}"
+    echo -e "\n${YELLOW}[7/7] Блокировка аппаратного таймера iTCO_wdt...${NC}"
     sudo tee /etc/modprobe.d/watchdog.conf > /dev/null << 'EOF'
 blacklist iTCO_wdt
 blacklist iTCO_vendor_support
@@ -575,10 +557,9 @@ step_2_software_and_env() {
     sudo dnf install -y --setopt=allow_vendor_change=1 gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav libfreeaptx libldac fdk-aac
     sudo dnf install -y libva-nvidia-driver 2>/dev/null || sudo dnf install -y nvidia-vaapi-driver 2>/dev/null || true
 
-    echo -e "\n${YELLOW}[2/5] Установка Steam, MangoHud, превью и словарей...${NC}"
-    sudo dnf install -y steam mangohud fish kate android-tools hunspell-ru unzip \
+    echo -e "\n${YELLOW}[2/5] Установка Steam, превью, утилит и словарей...${NC}"
+    sudo dnf install -y steam fish kate android-tools hunspell-ru unzip \
         ffmpegthumbs kdegraphics-thumbnailers gh
-    sudo dnf install -y mangohud.i686 2>/dev/null || true
     sudo dnf install -y nano-default-editor 2>/dev/null || sudo dnf install -y nano 2>/dev/null || true
     ensure_local_repo
 
@@ -605,82 +586,16 @@ EOF
         fi
     fi
 
-    echo -e "\n${YELLOW}[3/5] PipeWire, Wayland (Electron), Baloo, MangoHud и враппер nvgame...${NC}"
-    run_as_user mkdir -p "$USER_HOME/.config/pipewire/pipewire.conf.d" "$USER_HOME/.config/MangoHud" "$USER_HOME/.config/environment.d" "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache" "$USER_HOME/.cache/dxvk"
+    echo -e "\n${YELLOW}[3/5] Flathub и враппер nvgame...${NC}"
+    run_as_user mkdir -p "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache"
     if command -v flatpak >/dev/null 2>&1; then
         sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
     fi
-
-    backup_user_file "$USER_HOME/.config/environment.d/wayland.conf"
-    echo 'ELECTRON_OZONE_PLATFORM_HINT=auto' | run_as_user tee "$USER_HOME/.config/environment.d/wayland.conf" > /dev/null
-
-    backup_user_file "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf"
-    echo 'context.properties = { default.clock.rate = 48000 }' | run_as_user tee "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" > /dev/null
-
-    if command -v balooctl6 >/dev/null 2>&1; then
-        local baloo_rc="$USER_HOME/.config/baloofilerc"
-        local steam_dir="${USER_HOME}/.local/share/Steam/"
-        local steam_line="exclude folders[\$e]=${steam_dir}"
-        if [[ ! -s "$baloo_rc" ]]; then
-            printf '[General]\ndbVersion=2\n%s\n' "$steam_line" | run_as_user tee "$baloo_rc" >/dev/null
-        else
-            run_as_user python3 - "$baloo_rc" "$steam_dir" "$steam_line" << 'PY'
-import sys, pathlib
-p = pathlib.Path(sys.argv[1]); steam_dir = sys.argv[2]; default_line = sys.argv[3]
-lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-out = []; replaced = False
-for line in lines:
-    if line.startswith("exclude folders"):
-        key, sep, raw_val = line.partition("=")
-        items = [i.strip() for i in raw_val.split(",") if i.strip()]
-        if steam_dir.rstrip("/") not in {x.rstrip("/") for x in items}: items.append(steam_dir)
-        out.append(f"{key}={','.join(items)}"); replaced = True
-    else: out.append(line)
-if not replaced:
-    inserted = False; new_out = []
-    for line in out:
-        new_out.append(line)
-        if not inserted and line.strip() == "[General]":
-            new_out.append(default_line); inserted = True
-    if not inserted:
-        if new_out and new_out[-1] != "": new_out.append("")
-        new_out.extend(["[General]", default_line])
-    out = new_out
-p.write_text("\n".join(out) + "\n", encoding="utf-8")
-PY
-        fi
-        run_as_user balooctl6 disable 2>/dev/null || true
-        run_as_user balooctl6 enable 2>/dev/null || true
-    fi
-
-    backup_user_file "$USER_HOME/.config/MangoHud/MangoHud.conf"
-    run_as_user tee "$USER_HOME/.config/MangoHud/MangoHud.conf" > /dev/null << 'EOF'
-no_display
-toggle_hud=Shift_R+F12
-position=top-left
-font_size=20
-background_alpha=0.4
-round_corners=6
-fps
-frametime
-frame_timing=1
-gpu_stats
-gpu_temp
-gpu_core_clock
-gpu_power
-cpu_stats
-cpu_temp
-vram
-ram
-vulkan_driver
-wine
-EOF
 
     sudo tee /usr/local/bin/nvgame > /dev/null << 'EOF'
 #!/usr/bin/env bash
 if [[ $# -eq 0 ]]; then
     echo "Использование в Steam: nvgame %command%" >&2
-    echo "Без MangoHud (на крайний случай): NVGAME_NO_HUD=1 nvgame %command%" >&2
     exit 1
 fi
 if [[ $EUID -eq 0 ]]; then
@@ -696,17 +611,11 @@ export __GL_SHADER_DISK_CACHE_SIZE=10737418240
 export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
 export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/nvidia/GLCache"
 export MESA_SHADER_CACHE_MAX_SIZE=10G
-export DXVK_STATE_CACHE=1
-export DXVK_STATE_CACHE_PATH="$HOME/.cache/dxvk"
 export DXVK_ENABLE_NVAPI=1
 export PROTON_ENABLE_NVAPI=1
-mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" "$DXVK_STATE_CACHE_PATH" 2>/dev/null || true
+mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" 2>/dev/null || true
 
-if [[ "${NVGAME_NO_HUD:-0}" != "1" ]] && command -v mangohud >/dev/null 2>&1; then
-    exec mangohud "$@"
-else
-    exec "$@"
-fi
+exec "$@"
 EOF
     sudo chmod 0755 /usr/local/bin/nvgame
     if command -v restorecon >/dev/null 2>&1; then sudo restorecon -F /usr/local/bin/nvgame || true; fi
@@ -910,9 +819,8 @@ EOF
 
     echo -e "\n${GREEN}✔ Этап 2 успешно завершён за $(format_duration $(( SECONDS - start_ts ))).${NC}"
     echo -e "${CYAN}  Сводка Этапа 2:${NC}"
-    echo -e "    • Кодеки и игры  : ffmpeg ${ffmpeg_ver} | в Steam: nvgame %command% (HUD: RShift+F12)"
-    echo -e "    • Дополнительно  : Wayland (Electron): wayland.conf | Превью Dolphin: готовы"
-    echo -e "    • Оболочка       : Fish (/usr/bin/fish) + Starship + Konsole (Newbl1nk) | команда rtd3"
+    echo -e "    • Кодеки и игры  : ffmpeg ${ffmpeg_ver} | в Steam: nvgame %command%"
+    echo -e "    • Дополнительно  : Превью Dolphin: готовы | Оболочка: Fish + Starship + Konsole (Newbl1nk) | команда rtd3"
 }
 
 step_3_damx() {
@@ -1178,7 +1086,7 @@ run_verify() {
 
 case "${1:-}" in
     --step1)   step_1_base_and_nvidia; notify_reboot_required "Этап 1 завершён. Перезагрузите ноутбук для загрузки нового ядра и драйвера NVIDIA."; exit 0 ;;
-    --step2)   step_2_software_and_env; notify_reboot_required "Этап 2 завершён. Перезагрузите ноутбук для применения Fish, PipeWire и окружения."; exit 0 ;;
+    --step2)   step_2_software_and_env; notify_reboot_required "Этап 2 завершён. Перезагрузите ноутбук для применения Fish и окружения."; exit 0 ;;
     --step3)   step_3_damx; notify_reboot_required "Этап 3 завершён. Перезагрузите ноутбук для активации модуля linuwu_sense и DAMX."; exit 0 ;;
     --step1-2) step_1_and_2; exit 0 ;;
 esac
@@ -1252,10 +1160,9 @@ while true; do
     s2_ok=0
     if [[ -x /usr/local/bin/nvgame ]] && \
        [[ -f "$USER_HOME/.config/fish/config.fish" ]] && \
-       [[ -f "$USER_HOME/.config/starship.toml" ]] && \
-       [[ -f "$USER_HOME/.config/environment.d/wayland.conf" ]]; then
+       [[ -f "$USER_HOME/.config/starship.toml" ]]; then
         s2_ok=1
-        for b in fish steam mangohud; do
+        for b in fish steam; do
             command -v "$b" >/dev/null 2>&1 || { s2_ok=0; break; }
         done
     fi
@@ -1359,7 +1266,7 @@ while true; do
     lr_row "${DIM}Прогресс${NC}  ${prog_bar}  ${GREEN}${done_count}${NC}${DIM}/4${NC}" "$sys_badge"
     echo -e ""
     echo -e "  ${GREEN}1)${NC} ${S1} Базовая система   ${DIM}RPM Fusion · Snapper · NVIDIA · sysctl${NC}"
-    echo -e "  ${GREEN}2)${NC} ${S2} Игровой стек      ${DIM}Кодеки · Steam · MangoHud · nvgame${NC}"
+    echo -e "  ${GREEN}2)${NC} ${S2} Игровой стек      ${DIM}Кодеки · Steam · nvgame${NC}"
     echo -e "  ${GREEN}3)${NC} ${S3} Acer DAMX         ${DIM}Кулеры · профили питания · лимит батареи${NC}"
     echo -e "  ${CYAN}4)${NC} ${S4} Диагностика       ${DIM}Проверка всех 16 узлов${NC}${verify_note}"
     echo -e ""
@@ -1368,7 +1275,7 @@ while true; do
     echo -e "  ${RED}0)${NC}     Выход"
     echo -e ""
     echo -e "  ${GREEN}[✓]${NC} ${DIM}готово${NC}  ${YELLOW}[!]${NC} ${DIM}замечания${NC}  ${YELLOW}[↻]${NC} ${DIM}нужен ребут${NC}  ${DIM}[ ] не выполнено${NC}"
-    echo -e "  ${DIM}RShift+F12 MangoHud · nvgame %command% Steam · upd обновление${NC}"
+    echo -e "  ${DIM}nvgame %command% Steam · upd обновление${NC}"
     echo -e ""
     read -rp "  Выберите действие [0-6]: " choice </dev/tty || exit 0
     choice="${choice//[[:space:]]/}"

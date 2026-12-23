@@ -162,10 +162,10 @@ if command -v vulkaninfo >/dev/null 2>&1; then
     grep -qi "NVIDIA" <<< "$vulkan_sum" || missing_3+=("Vulkan: нет NVIDIA")
 fi
 if [[ "$(id -un)" == "$TARGET_USER" && -n "${DISPLAY:-}" && -x /usr/local/bin/nvgame ]] && command -v glxinfo >/dev/null 2>&1; then
-    glx_out="$(NVGAME_NO_HUD=1 /usr/local/bin/nvgame glxinfo -B 2>/dev/null || true)"
+    glx_out="$(/usr/local/bin/nvgame glxinfo -B 2>/dev/null || true)"
     if ! grep -qi "NVIDIA Corporation" <<< "$glx_out"; then
         sleep 1.5
-        glx_out="$(NVGAME_NO_HUD=1 /usr/local/bin/nvgame glxinfo -B 2>/dev/null || true)"
+        glx_out="$(/usr/local/bin/nvgame glxinfo -B 2>/dev/null || true)"
     fi
     grep -qi "NVIDIA Corporation" <<< "$glx_out" || missing_3+=("nvgame не переключил OpenGL на NVIDIA")
 fi
@@ -210,23 +210,22 @@ else
     fail " 6. Твики sysctl не совпали: ${missing_6[*]}" "6"
 fi
 
-# 7. NTSYNC (модуль, udev-правила и права доступа пользователю без root)
+# 7. NTSYNC (автозагрузка Fedora / ntsync-autoload и права доступа без root)
 ntsync_access_ok=0
 if run_as_user test -r /dev/ntsync -a -w /dev/ntsync 2>/dev/null; then
     ntsync_access_ok=1
 fi
 
-if [[ -f /etc/udev/rules.d/99-gaming-optimizations.rules ]] && grep -q "ntsync" /etc/udev/rules.d/99-gaming-optimizations.rules && \
-   ([[ -f /etc/modules-load.d/ntsync.conf ]] || [[ -f /usr/lib/modules-load.d/ntsync.conf ]]); then
+if [[ -f /usr/lib/modules-load.d/ntsync.conf || -f /etc/modules-load.d/ntsync.conf ]]; then
     if [[ -c /dev/ntsync && "$ntsync_access_ok" -eq 1 ]]; then
-        ok " 7. NTSYNC: модуль активен, udev-правила применены, /dev/ntsync доступен пользователю без root"
+        ok " 7. NTSYNC: автозагрузка активна, /dev/ntsync доступен пользователю без root"
     elif [[ -c /dev/ntsync ]]; then
-        fail " 7. NTSYNC: /dev/ntsync создан, но у пользователя нет прав записи (проверьте MODE=\"0666\" в udev)" "7"
+        fail " 7. NTSYNC: /dev/ntsync создан, но у пользователя нет прав записи" "7"
     else
-        ok " 7. NTSYNC: настроен (udev + modules-load), /dev/ntsync появится при первом запуске игры"
+        ok " 7. NTSYNC: автозагрузка настроена, /dev/ntsync появится после перезагрузки"
     fi
 else
-    fail " 7. NTSYNC настроен не полностью" "7"
+    fail " 7. NTSYNC: отсутствует modules-load.d/ntsync.conf (пакет ntsync-autoload)" "7"
 fi
 
 # 8. Лимит логов journald
@@ -250,27 +249,27 @@ else
     fail " 9. Проблемы с кодеками / VA-API: ${missing_9[*]}" "9"
 fi
 
-# 10. PipeWire (конфиг + живая частота 48000 Гц)
-pw_cfg_ok=0
-pw_live_ok=1
-grep -q "default.clock.rate = 48000" "$USER_HOME/.config/pipewire/pipewire.conf.d/99-gaming-latency.conf" 2>/dev/null && pw_cfg_ok=1
+# 10. PipeWire (живая частота 48000 Гц или системный дефолт Fedora)
+pw_ok=0
 target_uid="$(id -u "$TARGET_USER" 2>/dev/null || true)"
 if [[ -n "$target_uid" && -S "/run/user/${target_uid}/pipewire-0" ]] && command -v pw-metadata >/dev/null 2>&1; then
     pw_meta_out="$(run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" pw-metadata -n settings 2>/dev/null || true)"
-    grep -qE "key:'clock\.rate'[[:space:]]+value:'48000'" <<< "$pw_meta_out" || pw_live_ok=0
+    grep -qE "key:'clock\.rate'[[:space:]]+value:'48000'" <<< "$pw_meta_out" && pw_ok=1
+elif grep -qE "default\.clock\.rate[[:space:]]*=[[:space:]]*48000" /usr/share/pipewire/pipewire.conf 2>/dev/null; then
+    pw_ok=1
 fi
-if [[ "$pw_cfg_ok" -eq 1 && "$pw_live_ok" -eq 1 ]]; then
-    ok "10. PipeWire настроен и реально работает на частоте 48000 Гц"
+if [[ "$pw_ok" -eq 1 ]]; then
+    ok "10. PipeWire работает на частоте 48000 Гц"
 else
-    fail "10. Конфигурация PipeWire отсутствует или не применилась частота 48000 Гц" "10"
+    fail "10. PipeWire не работает на частоте 48000 Гц" "10"
 fi
 
-# 11. Игровой стек (Steam + Intel iGPU, nvgame 10G, MangoHud, исключение Baloo)
+# 11. Игровой стек (Steam + Intel iGPU, nvgame 10G)
 missing_11=()
-for b in steam mangohud git kate adb gh; do
+for b in steam git kate adb gh; do
     command -v "$b" >/dev/null 2>&1 || missing_11+=("$b")
 done
-for pkg in mangohud.i686 hunspell-ru; do
+for pkg in hunspell-ru; do
     rpm -q "$pkg" >/dev/null 2>&1 || missing_11+=("$pkg")
 done
 if command -v flatpak >/dev/null 2>&1; then
@@ -278,23 +277,16 @@ if command -v flatpak >/dev/null 2>&1; then
 fi
 [[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")
 if [[ -x /usr/local/bin/nvgame ]]; then
-    grep -q 'DXVK_STATE_CACHE_PATH="$HOME/.cache/dxvk"' /usr/local/bin/nvgame 2>/dev/null \
-        || missing_11+=("nvgame: DXVK_STATE_CACHE_PATH")
     grep -q 'MESA_SHADER_CACHE_MAX_SIZE=10G' /usr/local/bin/nvgame 2>/dev/null \
         || missing_11+=("nvgame: MESA_SHADER_CACHE_MAX_SIZE")
     grep -q 'EUID -eq 0' /usr/local/bin/nvgame 2>/dev/null \
         || missing_11+=("nvgame: нет защиты от root")
-    grep -q 'mangohud' /usr/local/bin/nvgame 2>/dev/null \
-        || missing_11+=("nvgame: нет mangohud")
 fi
 
 grep -q "PrefersNonDefaultGPU=false" "$USER_HOME/.local/share/applications/steam.desktop" 2>/dev/null \
     || missing_11+=("steam.desktop: нет PrefersNonDefaultGPU=false")
-grep -qiE 'exclude folders.*Steam' "$USER_HOME/.config/baloofilerc" 2>/dev/null \
-    || missing_11+=("baloofilerc: Steam не в исключениях")
-
 if [[ ${#missing_11[@]} -eq 0 ]]; then
-    ok "11. Игровой стек активен (Steam + Intel iGPU, nvgame 10G, MangoHud, Baloo)"
+    ok "11. Игровой стек активен (Steam + Intel iGPU, nvgame 10G)"
 else
     fail "11. Не найдены/не настроены компоненты игр: ${missing_11[*]}" "11"
 fi
@@ -311,7 +303,7 @@ else
     fail "12. Модуль iTCO_wdt не заблокирован, остался в grubby или повреждён modprobe.blacklist=nouveau" "12"
 fi
 
-# 13. Терминал Konsole, Fish (синтаксис + дефолтный шелл), Starship, Wayland и Nano
+# 13. Терминал Konsole, Fish (синтаксис + дефолтный шелл), Starship и Nano
 FONTS_LIST="$(run_as_user fc-list : family 2>/dev/null || true)"
 FISH_PROFILE="$USER_HOME/.local/share/konsole/Fish.profile"
 missing_13=()
@@ -320,9 +312,6 @@ grep -q "DefaultProfile=Fish.profile" "$USER_HOME/.config/konsolerc" 2>/dev/null
 [[ -f "$FISH_PROFILE" ]] || missing_13+=("Fish.profile")
 grep -qE "^Font=JetBrainsMono Nerd Font,[0-9]+," "$FISH_PROFILE" 2>/dev/null || missing_13+=("шрифт в Fish.profile")
 grep -qi "JetBrainsMono Nerd Font" <<< "$FONTS_LIST" || missing_13+=("шрифт JetBrainsMono Nerd Font")
-[[ -f "$USER_HOME/.config/environment.d/wayland.conf" ]] || missing_13+=("wayland.conf")
-grep -q "ELECTRON_OZONE_PLATFORM_HINT=auto" "$USER_HOME/.config/environment.d/wayland.conf" 2>/dev/null \
-    || missing_13+=("ELECTRON_OZONE_PLATFORM_HINT в wayland.conf")
 command -v fish >/dev/null 2>&1 || missing_13+=("fish")
 [[ -f "$USER_HOME/.config/fish/config.fish" ]] || missing_13+=("config.fish")
 if [[ -f "$USER_HOME/.config/fish/config.fish" ]] && command -v fish >/dev/null 2>&1; then
@@ -335,7 +324,7 @@ command -v starship >/dev/null 2>&1 || missing_13+=("starship")
 sudo test -f /root/.nanorc 2>/dev/null || missing_13+=("/root/.nanorc")
 
 if [[ ${#missing_13[@]} -eq 0 ]]; then
-    ok "13. Терминал и Wayland: Konsole, Fish (синтаксис + дефолтный шелл), Starship, Nano и wayland.conf настроены"
+    ok "13. Терминал: Konsole, Fish (синтаксис + дефолтный шелл), Starship и Nano настроены"
 else
     fail "13. Не хватает/не настроено: ${missing_13[*]}" "13"
 fi
