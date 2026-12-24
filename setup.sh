@@ -597,12 +597,42 @@ EOF
 
     sudo tee /usr/local/bin/nvgame > /dev/null << 'EOF'
 #!/usr/bin/env bash
-if [[ $# -eq 0 ]]; then
-    echo "Использование в Steam: nvgame %command%" >&2
-    exit 1
-fi
 if [[ $EUID -eq 0 ]]; then
     echo "nvgame: не запускайте от root (Steam/Proton не любят root-окружение)" >&2
+    exit 1
+fi
+
+USE_PCORES=0
+FPS_LIMIT=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -p|--pcores)
+            USE_PCORES=1
+            shift
+            ;;
+        -f|--fps)
+            if [[ $# -lt 2 || ! "$2" =~ ^[0-9]+$ ]]; then
+                echo "nvgame: укажите число FPS после $1 (например: nvgame -p -f 90 %command%)" >&2
+                exit 1
+            fi
+            FPS_LIMIT="$2"
+            shift 2
+            ;;
+        --)
+            shift
+            break
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+if [[ $# -eq 0 ]]; then
+    echo "Использование в Steam: nvgame [-p] [-f FPS] %command%" >&2
+    echo "  -p, --pcores      Привязать к P-ядрам (taskset + WINE_CPU_TOPOLOGY)" >&2
+    echo "  -f, --fps <число> Ограничить FPS через DXVK_CONFIG (например: 90 или 120)" >&2
     exit 1
 fi
 
@@ -618,7 +648,40 @@ export DXVK_ENABLE_NVAPI=1
 export PROTON_ENABLE_NVAPI=1
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" 2>/dev/null || true
 
+if [[ -n "$FPS_LIMIT" ]]; then
+    fps_rule="dxgi.maxFrameRate = ${FPS_LIMIT}; d3d9.maxFrameRate = ${FPS_LIMIT}"
+    if [[ -n "${DXVK_CONFIG:-}" ]]; then
+        export DXVK_CONFIG="${DXVK_CONFIG}; ${fps_rule}"
+    else
+        export DXVK_CONFIG="${fps_rule}"
+    fi
+fi
+
+if [[ "$USE_PCORES" -eq 1 && -r /sys/devices/cpu_core/cpus ]] && command -v taskset >/dev/null 2>&1; then
+    p_cpus="$(< /sys/devices/cpu_core/cpus)"
+    if [[ -n "$p_cpus" ]]; then
+        topo_arr=()
+        IFS="," read -ra _parts <<< "$p_cpus"
+        for _part in "${_parts[@]}"; do
+            if [[ "$_part" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+                for (( _i=${BASH_REMATCH[1]}; _i<=${BASH_REMATCH[2]}; _i++ )); do
+                    topo_arr+=("$_i")
+                done
+            elif [[ "$_part" =~ ^[0-9]+$ ]]; then
+                topo_arr+=("$_part")
+            fi
+        done
+        if [[ ${#topo_arr[@]} -gt 0 ]]; then
+            IFS=","
+            export WINE_CPU_TOPOLOGY="${#topo_arr[@]}:${topo_arr[*]}"
+            unset IFS
+        fi
+        exec taskset -c "$p_cpus" "$@"
+    fi
+fi
+
 exec "$@"
+
 EOF
     sudo chmod 0755 /usr/local/bin/nvgame
     if command -v restorecon >/dev/null 2>&1; then sudo restorecon -F /usr/local/bin/nvgame || true; fi
