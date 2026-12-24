@@ -12,6 +12,7 @@ YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
 RED='\033[0;31m'
 NC='\033[0m'
+DIM='\033[2m'
 
 if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
     echo -e "${RED}Ошибка: требуется интерактивный терминал (TTY).${NC}" >&2
@@ -74,6 +75,8 @@ repeat_char() {
     while [[ $i -lt $count ]]; do out+="$ch"; ((++i)); done
     printf '%s' "$out"
 }
+
+H_LINE="$(repeat_char '─' 74)"
 
 wait_for_dnf_lock() {
     local max_wait=120 dnf_wait=0
@@ -227,10 +230,10 @@ get_snapper_info() {
 
 notify_reboot_required() {
     local msg="${1:-Для применения изменений требуется перезагрузка ноутбука.}"
-    echo -e "\n${YELLOW}======================================================================${NC}"
+    echo -e "\n${DIM}${H_LINE}${NC}"
     echo -e "${YELLOW}  [!] ${msg}${NC}"
     echo -e "${YELLOW}      Перезагрузитесь через меню KDE (Пуск) или пункт 6 этого меню.${NC}"
-    echo -e "${YELLOW}======================================================================${NC}"
+    echo -e "${DIM}${H_LINE}${NC}"
     read -rp "Нажмите Enter для возврата в меню..." </dev/tty || true
 }
 
@@ -409,9 +412,9 @@ EOF
 # --- 4. ЭТАПЫ НАСТРОЙКИ ---
 
 step_1_base_and_nvidia() {
-    echo -e "${CYAN}======================================================================${NC}"
+    echo -e "${DIM}${H_LINE}${NC}"
     echo -e "${CYAN}  ЭТАП 1: БАЗОВАЯ НАСТРОЙКА, NVIDIA И ТВИКИ (ACER NITRO V15-51)       ${NC}"
-    echo -e "${CYAN}======================================================================${NC}"
+    echo -e "${DIM}${H_LINE}${NC}"
     check_secure_boot
     check_network
     local free_mb; free_mb=$(df -P -BM / | awk 'NR==2{gsub("M","",$4); print $4}')
@@ -534,9 +537,9 @@ EOF
 }
 
 step_2_software_and_env() {
-    echo -e "${CYAN}======================================================================${NC}"
+    echo -e "${DIM}${H_LINE}${NC}"
     echo -e "${CYAN}  ЭТАП 2: КОДЕКИ, STEAM, NVGAME И ТЕРМИНАЛ (NITRO V15-51)             ${NC}"
-    echo -e "${CYAN}======================================================================${NC}"
+    echo -e "${DIM}${H_LINE}${NC}"
     check_network
     if ! has_rpmfusion_repo; then
         echo -e "${RED}Ошибка: репозитории RPM Fusion не подключены. Сначала выполните Этап 1.${NC}" >&2
@@ -824,9 +827,9 @@ EOF
 }
 
 step_3_damx() {
-    echo -e "${CYAN}======================================================================${NC}"
+    echo -e "${DIM}${H_LINE}${NC}"
     echo -e "${CYAN}  ЭТАП 3: DIV ACER MANAGER MAX (DAMX) (ACER NITRO V15-51)             ${NC}"
-    echo -e "${CYAN}======================================================================${NC}"
+    echo -e "${DIM}${H_LINE}${NC}"
     check_secure_boot
 
     local running_kver latest_kver
@@ -1044,13 +1047,13 @@ step_1_and_2() {
         return 0
     fi
 
-    echo -e "\n${CYAN}----------------------------------------------------------------------${NC}"
+    echo -e "\n${DIM}${H_LINE}${NC}"
     echo -e "${CYAN}  Ядро не менялось — переход к Этапу 2 без перезагрузки...            ${NC}"
-    echo -e "${CYAN}----------------------------------------------------------------------${NC}"
+    echo -e "${DIM}${H_LINE}${NC}"
     step_2_software_and_env
-    echo -e "\n${GREEN}======================================================================${NC}"
+    echo -e "\n${DIM}${H_LINE}${NC}"
     echo -e "${GREEN}  ЭТАПЫ 1 И 2 ЗАВЕРШЕНЫ!                                              ${NC}"
-    echo -e "${GREEN}======================================================================${NC}"
+    echo -e "${DIM}${H_LINE}${NC}"
     notify_reboot_required "Этапы 1 и 2 завершены. Перезагрузите ноутбук для применения всех изменений."
 }
 
@@ -1092,8 +1095,6 @@ case "${1:-}" in
 esac
 
 # --- 6. ГЛАВНОЕ МЕНЮ ---
-
-DIM='\033[2m'
 
 pad_col() {
     local text="$1" width="$2"
@@ -1255,14 +1256,12 @@ while true; do
         power_val="$power_info"
     fi
 
-    h_line="$(repeat_char '─' 74)"
-
     lr_row "${GREEN}ACER NITRO V15-51${NC}" "${CYAN}FEDORA ${fedora_rel} KDE${NC}"
-    echo -e "  ${DIM}${h_line}${NC}"
+    echo -e "  ${DIM}${H_LINE}${NC}"
     printf "  %s  %s\n" "$(pad_col "${DIM}Ядро   ${NC} ${kernel_val}" 37)" "$(pad_col "${DIM}GPU    ${NC} ${gpu_val}" 35)"
     printf "  %s  %s\n" "$(pad_col "${DIM}Диск   ${NC} ${GREEN}${free_root}${NC} ${DIM}свободно${NC}" 37)" "$(pad_col "${DIM}DAMX   ${NC} ${damx_val}" 35)"
     printf "  %s  %s\n" "$(pad_col "${DIM}Snapper${NC} ${snap_val}" 37)" "$(pad_col "${DIM}Питание${NC} ${power_val}" 35)"
-    echo -e "  ${DIM}${h_line}${NC}"
+    echo -e "  ${DIM}${H_LINE}${NC}"
     lr_row "${DIM}Прогресс${NC}  ${prog_bar}  ${GREEN}${done_count}${NC}${DIM}/4${NC}" "$sys_badge"
     echo -e ""
     echo -e "  ${GREEN}1)${NC} ${S1} Базовая система   ${DIM}RPM Fusion · Snapper · NVIDIA · sysctl${NC}"
