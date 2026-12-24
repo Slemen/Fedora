@@ -281,6 +281,10 @@ if [[ -x /usr/local/bin/nvgame ]]; then
         || missing_11+=("nvgame: MESA_SHADER_CACHE_MAX_SIZE")
     grep -q 'EUID -eq 0' /usr/local/bin/nvgame 2>/dev/null \
         || missing_11+=("nvgame: нет защиты от root")
+    grep -q 'USE_PCORES' /usr/local/bin/nvgame 2>/dev/null \
+        || missing_11+=("nvgame: нет поддержки -p (P-cores)")
+    grep -q 'FPS_LIMIT' /usr/local/bin/nvgame 2>/dev/null \
+        || missing_11+=("nvgame: нет поддержки -f (FPS limiter)")
 fi
 
 grep -q "PrefersNonDefaultGPU=false" "$USER_HOME/.local/share/applications/steam.desktop" 2>/dev/null \
