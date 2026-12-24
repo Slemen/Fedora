@@ -681,7 +681,6 @@ if [[ "$USE_PCORES" -eq 1 && -r /sys/devices/cpu_core/cpus ]] && command -v task
 fi
 
 exec "$@"
-
 EOF
     sudo chmod 0755 /usr/local/bin/nvgame
     if command -v restorecon >/dev/null 2>&1; then sudo restorecon -F /usr/local/bin/nvgame || true; fi
