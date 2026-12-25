@@ -123,7 +123,7 @@ fi
 
 # 3. Графический стек (NVIDIA + RTD3 + Dynamic Boost + Vulkan + nvgame офлоад)
 # Читаем состояние сна, RTD3 и Dynamic Boost строго до вызова nvidia-smi / vulkaninfo / glxinfo
-rtd3_line="$(grep -h "Runtime D3 status:" /proc/driver/nvidia/gpus/*/power 2>/dev/null | head -n 1 | sed 's/^[[:space:]]*//' || true)"
+rtd3_line="$(grep -h "Runtime D3 status:" /proc/driver/nvidia/gpus/*/power 2>/dev/null | head -n 1 | tr -s '[:space:]' ' ' | sed 's/^ //;s/ $//' || true)"
 dyn_boost_line="$(grep -h "Notebook Dynamic Boost:" /proc/driver/nvidia/gpus/*/power 2>/dev/null | head -n 1 || true)"
 rtd3_control=""
 rtd3_runtime=""
@@ -255,7 +255,8 @@ target_uid="$(id -u "$TARGET_USER" 2>/dev/null || true)"
 if [[ -n "$target_uid" && -S "/run/user/${target_uid}/pipewire-0" ]] && command -v pw-metadata >/dev/null 2>&1; then
     pw_meta_out="$(run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" pw-metadata -n settings 2>/dev/null || true)"
     grep -qE "key:'clock\.rate'[[:space:]]+value:'48000'" <<< "$pw_meta_out" && pw_ok=1
-elif grep -qE "default\.clock\.rate[[:space:]]*=[[:space:]]*48000" /usr/share/pipewire/pipewire.conf 2>/dev/null; then
+fi
+if [[ "$pw_ok" -eq 0 ]] && grep -qE "default\.clock\.rate[[:space:]]*=[[:space:]]*48000" /usr/share/pipewire/pipewire.conf 2>/dev/null; then
     pw_ok=1
 fi
 if [[ "$pw_ok" -eq 1 ]]; then
