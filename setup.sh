@@ -592,7 +592,7 @@ EOF
     fi
 
     echo -e "\n${YELLOW}[3/5] Flathub и враппер nvgame...${NC}"
-    run_as_user mkdir -p "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache"
+    run_as_user mkdir -p "$USER_HOME/.local/share/Steam" "$USER_HOME/.cache/nvidia/GLCache-nvgame"
     if command -v flatpak >/dev/null 2>&1; then
         sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
     fi
@@ -644,7 +644,7 @@ export __VK_LAYER_NV_optimus=NVIDIA_only
 export __GL_SHADER_DISK_CACHE=1
 export __GL_SHADER_DISK_CACHE_SIZE=10737418240
 export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
-export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/nvidia/GLCache"
+export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/nvidia/GLCache-nvgame"
 export MESA_SHADER_CACHE_MAX_SIZE=10G
 export DXVK_ENABLE_NVAPI=1
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" 2>/dev/null || true
