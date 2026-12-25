@@ -150,8 +150,19 @@ done
 
 [[ "$rtd3_control" == "auto" ]] || missing_3+=("RTD3 power/control=${rtd3_control:-n/a}")
 grep -qi "Enabled (fine-grained)" <<< "$rtd3_line" || missing_3+=("RTD3 fine-grained не активен")
+on_ac=0
+for ps_dir in /sys/class/power_supply/*; do
+    [[ -d "$ps_dir" ]] || continue
+    if [[ -f "$ps_dir/type" && "$(cat "$ps_dir/type" 2>/dev/null || true)" == "Mains" ]]; then
+        [[ -f "$ps_dir/online" && "$(cat "$ps_dir/online" 2>/dev/null || true)" == "1" ]] && { on_ac=1; break; }
+    fi
+done
 if grep -qi "Supported" <<< "$dyn_boost_line"; then
-    systemctl is-active --quiet nvidia-powerd.service 2>/dev/null || missing_3+=("nvidia-powerd не активен")
+    if [[ $on_ac -eq 1 ]]; then
+        systemctl is-active --quiet nvidia-powerd.service 2>/dev/null || missing_3+=("nvidia-powerd не активен")
+    else
+        systemctl is-enabled --quiet nvidia-powerd.service 2>/dev/null || missing_3+=("nvidia-powerd не включён")
+    fi
 fi
 for svc in nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service; do
     systemctl is-enabled --quiet "$svc" 2>/dev/null || missing_3+=("$svc")
@@ -433,10 +444,13 @@ if command -v iw >/dev/null 2>&1; then
     fi
 fi
 
+pp_mode=""
 if command -v powerprofilesctl >/dev/null 2>&1; then
     pp_mode="$(powerprofilesctl get 2>/dev/null || true)"
-    [[ -n "$pp_mode" ]] && echo -e "    • Питание ОС : профиль ${pp_mode}"
+elif command -v tuned-adm >/dev/null 2>&1; then
+    pp_mode="$(tuned-adm active 2>/dev/null | awk -F': ' '/Current active profile:/{print $2}' || true)"
 fi
+[[ -n "$pp_mode" ]] && echo -e "    • Питание ОС : профиль ${pp_mode}"
 
 if command -v mokutil >/dev/null 2>&1; then
     if mokutil --sb-state 2>/dev/null | grep -qi "enabled"; then

@@ -330,15 +330,15 @@ wait_nvidia_akmod() {
 }
 
 configure_locale_and_timezone() {
-    sudo dnf install -y glibc-langpack-uk glibc-langpack-ru
-    if [[ -f /etc/locale.conf ]]; then sudo sed -i '/^LC_TIME=/d' /etc/locale.conf; fi
+    if ! rpm -q glibc-langpack-uk glibc-langpack-ru >/dev/null 2>&1; then
+        sudo dnf install -y glibc-langpack-uk glibc-langpack-ru
+    fi
     local locales; locales="$(localectl list-locales 2>/dev/null || true)"
 
     if grep -qiE '^uk_UA\.utf-?8$' <<< "$locales"; then
         sudo localectl set-locale LANG="ru_RU.UTF-8" LC_NUMERIC="uk_UA.UTF-8" LC_MONETARY="uk_UA.UTF-8" \
             LC_PAPER="uk_UA.UTF-8" LC_NAME="uk_UA.UTF-8" LC_ADDRESS="uk_UA.UTF-8" \
             LC_TELEPHONE="uk_UA.UTF-8" LC_MEASUREMENT="uk_UA.UTF-8"
-        grep -qiE '^LC_MONETARY="?uk_UA\.utf-?8"?$' /etc/locale.conf 2>/dev/null || echo 'LC_MONETARY="uk_UA.UTF-8"' | sudo tee -a /etc/locale.conf >/dev/null
     else
         sudo localectl set-locale LANG="ru_RU.UTF-8"
     fi
@@ -432,11 +432,15 @@ step_1_base_and_nvidia() {
     sudo dnf5 config-manager setopt defaultyes=True ip_resolve=4 max_parallel_downloads=5
 
     echo -e "\n${YELLOW}[2/7] Подключение RPM Fusion (Free и Nonfree)...${NC}"
-    local fedora_ver; fedora_ver=$(rpm -E %fedora)
-    sudo dnf install -y \
-        "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${fedora_ver}.noarch.rpm" \
-        "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${fedora_ver}.noarch.rpm"
-    sudo dnf install -y rpmfusion-free-appstream-data rpmfusion-nonfree-appstream-data || true
+    if ! has_rpmfusion_repo; then
+        local fedora_ver; fedora_ver=$(rpm -E %fedora)
+        sudo dnf install -y \
+            "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${fedora_ver}.noarch.rpm" \
+            "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${fedora_ver}.noarch.rpm"
+        sudo dnf install -y rpmfusion-free-appstream-data rpmfusion-nonfree-appstream-data || true
+    else
+        echo -e "${GREEN}✔ RPM Fusion уже подключён.${NC}"
+    fi
 
     echo -e "\n${YELLOW}[3/7] Локаль, часовой пояс, обновление и Snapper...${NC}"
     configure_locale_and_timezone
@@ -1060,6 +1064,12 @@ EOF
         echo -e "[Unit]\nWants=linuwu-sense-rebuild.service\nAfter=linuwu-sense-rebuild.service" | sudo tee /etc/systemd/system/damx-daemon.service.d/wait-module.conf > /dev/null
         sudo systemctl daemon-reload
         sudo systemctl enable linuwu-sense-rebuild.service
+        sudo depmod -a "$running_kver" 2>/dev/null || true
+        local init_mod_path
+        init_mod_path="$(modinfo -k "$running_kver" -n linuwu_sense 2>/dev/null || true)"
+        if [[ -n "$init_mod_path" ]] && command -v restorecon >/dev/null 2>&1; then
+            sudo restorecon -F "$(readlink -f "$init_mod_path")" 2>/dev/null || true
+        fi
         sudo modprobe linuwu_sense 2>/dev/null || true
     fi
 
@@ -1296,7 +1306,7 @@ while true; do
     echo -e "  ${RED}0)${NC}     Выход"
     echo -e ""
     echo -e "  ${GREEN}[✓]${NC} ${DIM}готово${NC}  ${YELLOW}[!]${NC} ${DIM}замечания${NC}  ${YELLOW}[↻]${NC} ${DIM}нужен ребут${NC}  ${DIM}[ ] не выполнено${NC}"
-    echo -e "  ${DIM}nvgame %command% Steam · upd обновление${NC}"
+    echo -e "  ${DIM}nvgame [-p] [-f 90] %command% · rtd3 · upd${NC}"
     echo -e ""
     read -rp "  Выберите действие [0-5]: " choice </dev/tty || exit 0
     choice="${choice//[[:space:]]/}"
