@@ -289,6 +289,7 @@ if command -v flatpak >/dev/null 2>&1; then
 fi
 [[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")
 if [[ -x /usr/local/bin/nvgame ]]; then
+    bash -n /usr/local/bin/nvgame >/dev/null 2>&1 || missing_11+=("nvgame: синтаксическая ошибка")
     grep -q "GLCache-nvgame" /usr/local/bin/nvgame 2>/dev/null || missing_11+=("nvgame: нет GLCache-nvgame")
     grep -q 'MESA_SHADER_CACHE_MAX_SIZE=10G' /usr/local/bin/nvgame 2>/dev/null \
         || missing_11+=("nvgame: MESA_SHADER_CACHE_MAX_SIZE")
