@@ -459,7 +459,15 @@ if command -v mokutil >/dev/null 2>&1; then
     fi
 fi
 
-grep -q "^linuwu_sense[[:space:]]" <<< "$LSMOD_OUT" && echo -e "    • Контроллер : модуль linuwu_sense активен (DAMX готов к работе)"
+if grep -q "^linuwu_sense[[:space:]]" <<< "$LSMOD_OUT"; then
+    reb_state="отключена"
+    if systemctl is-enabled --quiet linuwu-sense-rebuild.service 2>/dev/null; then
+        reb_res="$(systemctl show -p Result --value linuwu-sense-rebuild.service 2>/dev/null || echo success)"
+        [[ "$reb_res" == "success" ]] && reb_res="OK"
+        reb_state="автопересборка: ${reb_res}"
+    fi
+    echo -e "    • Контроллер : модуль linuwu_sense активен (DAMX готов к работе, ${reb_state})"
+fi
 echo -e "${DIM}──────────────────────────────────────────────────────────────────────────${NC}"
 
 [[ $FAIL -eq 0 ]]
