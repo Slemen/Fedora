@@ -232,7 +232,7 @@ notify_reboot_required() {
     local msg="${1:-Для применения изменений требуется перезагрузка ноутбука.}"
     echo -e "\n${DIM}${H_LINE}${NC}"
     echo -e "${YELLOW}  [!] ${msg}${NC}"
-    echo -e "${YELLOW}      Перезагрузитесь через меню KDE (Пуск) или пункт 6 этого меню.${NC}"
+    echo -e "${YELLOW}      Перезагрузитесь через меню KDE (Пуск) или пункт 5 этого меню.${NC}"
     echo -e "${DIM}${H_LINE}${NC}"
     read -rp "Нажмите Enter для возврата в меню..." </dev/tty || true
 }
@@ -1088,37 +1088,6 @@ EOF
     echo -e "    • Клавиша Nitro  : назначьте команду /usr/bin/DAMX в Параметрах KDE -> Клавиатура"
 }
 
-step_1_and_2() {
-    local free_mb; free_mb=$(df -P -BM / | awk 'NR==2{gsub("M","",$4); print $4}')
-    if [[ "${free_mb:-0}" -lt 5120 ]]; then
-        echo -e "${RED}Ошибка: для режима 1+2 требуется минимум 5 ГБ свободного места на / (доступно: ${free_mb:-0} МБ).${NC}" >&2
-        return 1
-    fi
-
-    step_1_base_and_nvidia
-
-    local running_kver latest_kver
-    running_kver="$(uname -r)"
-    latest_kver="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
-
-    if [[ -n "$latest_kver" && "$latest_kver" != "$running_kver" ]]; then
-        echo -e "\n${YELLOW}[!] На Этапе 1 установлено новое ядро (${latest_kver}, текущее: ${running_kver}).${NC}"
-        echo -e "${YELLOW}    Этап 2 не запускается до перезагрузки в новое ядро.${NC}"
-        echo -e "${YELLOW}    Совет: после перезагрузки сделайте эталонный снимок Snapper перед Этапом 2.${NC}"
-        notify_reboot_required "Установлено новое ядро. Перезагрузитесь, сделайте снимок Snapper и запустите Этап 2."
-        return 0
-    fi
-
-    echo -e "\n${DIM}${H_LINE}${NC}"
-    echo -e "${CYAN}  Ядро не менялось — переход к Этапу 2 без перезагрузки...            ${NC}"
-    echo -e "${DIM}${H_LINE}${NC}"
-    step_2_software_and_env
-    echo -e "\n${DIM}${H_LINE}${NC}"
-    echo -e "${GREEN}  ЭТАПЫ 1 И 2 ЗАВЕРШЕНЫ!                                              ${NC}"
-    echo -e "${DIM}${H_LINE}${NC}"
-    notify_reboot_required "Этапы 1 и 2 завершены. Перезагрузите ноутбук для применения всех изменений."
-}
-
 run_verify() {
     local v_path="" candidate
     for candidate in \
@@ -1153,7 +1122,6 @@ case "${1:-}" in
     --step1)   step_1_base_and_nvidia; notify_reboot_required "Этап 1 завершён. Перезагрузите ноутбук для загрузки нового ядра и драйвера NVIDIA."; exit 0 ;;
     --step2)   step_2_software_and_env; notify_reboot_required "Этап 2 завершён. Перезагрузите ноутбук для применения Fish и окружения."; exit 0 ;;
     --step3)   step_3_damx; notify_reboot_required "Этап 3 завершён. Перезагрузите ноутбук для активации модуля linuwu_sense и DAMX."; exit 0 ;;
-    --step1-2) step_1_and_2; exit 0 ;;
 esac
 
 # --- 6. ГЛАВНОЕ МЕНЮ ---
@@ -1262,13 +1230,6 @@ while true; do
         fi
     fi
 
-    S5="[ ]"
-    if [[ "$S1" == *"✓"* && "$S2" == *"✓"* ]]; then
-        S5="${GREEN}[✓]${NC}"
-    elif [[ $s1_ok -eq 1 || $s2_ok -eq 1 ]]; then
-        S5="${YELLOW}[↻]${NC}"
-    fi
-
     done_count=0
     [[ "$S1" == *"✓"* ]] && ((++done_count))
     [[ "$S2" == *"✓"* ]] && ((++done_count))
@@ -1331,14 +1292,13 @@ while true; do
     echo -e "  ${GREEN}3)${NC} ${S3} Acer DAMX         ${DIM}Кулеры · профили питания · лимит батареи${NC}"
     echo -e "  ${CYAN}4)${NC} ${S4} Диагностика       ${DIM}Проверка всех 16 узлов${NC}${verify_note}"
     echo -e ""
-    echo -e "  ${YELLOW}5)${NC} ${S5} База + Софт       ${DIM}Этапы 1 и 2 подряд${NC}"
-    echo -e "  ${YELLOW}6)${NC}     Перезагрузка      ${DIM}Мягкий ребут через KDE${NC}"
+    echo -e "  ${YELLOW}5)${NC}     Перезагрузка      ${DIM}Мягкий ребут через KDE${NC}"
     echo -e "  ${RED}0)${NC}     Выход"
     echo -e ""
     echo -e "  ${GREEN}[✓]${NC} ${DIM}готово${NC}  ${YELLOW}[!]${NC} ${DIM}замечания${NC}  ${YELLOW}[↻]${NC} ${DIM}нужен ребут${NC}  ${DIM}[ ] не выполнено${NC}"
     echo -e "  ${DIM}nvgame %command% Steam · upd обновление${NC}"
     echo -e ""
-    read -rp "  Выберите действие [0-6]: " choice </dev/tty || exit 0
+    read -rp "  Выберите действие [0-5]: " choice </dev/tty || exit 0
     choice="${choice//[[:space:]]/}"
 
     rc=0
@@ -1346,13 +1306,12 @@ while true; do
         1) bash "$SELF_SCRIPT" --step1   || rc=$? ;;
         2) bash "$SELF_SCRIPT" --step2   || rc=$? ;;
         3) bash "$SELF_SCRIPT" --step3   || rc=$? ;;
-        5) bash "$SELF_SCRIPT" --step1-2 || rc=$? ;;
         4)
             run_verify
             read -rp "Нажмите Enter для возврата в меню..." </dev/tty
             continue
             ;;
-        6) sudo -v </dev/tty 2>/dev/null || true; graceful_reboot ;;
+        5) sudo -v </dev/tty 2>/dev/null || true; graceful_reboot ;;
         0) exit 0 ;;
         *) sleep 1; continue ;;
     esac
