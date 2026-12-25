@@ -248,7 +248,7 @@ command -v ffmpeg >/dev/null 2>&1 || missing_9+=("ffmpeg")
 for pkg in ffmpeg libfreeaptx libldac fdk-aac gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav; do
     rpm -q "$pkg" >/dev/null 2>&1 || missing_9+=("$pkg")
 done
-(rpm -q libva-nvidia-driver >/dev/null 2>&1 || rpm -q nvidia-vaapi-driver >/dev/null 2>&1) || missing_9+=("libva-nvidia-driver")
+rpm -q libva-nvidia-driver >/dev/null 2>&1 || missing_9+=("libva-nvidia-driver")
 if command -v vainfo >/dev/null 2>&1; then
     vainfo_out="$(run_as_user vainfo 2>/dev/null || run_as_user vainfo --display drm 2>/dev/null || true)"
     (grep -qi "Intel iHD" <<< "$vainfo_out" && grep -q "VAEntrypointVLD" <<< "$vainfo_out") \
@@ -444,13 +444,10 @@ if command -v iw >/dev/null 2>&1; then
     fi
 fi
 
-pp_mode=""
-if command -v powerprofilesctl >/dev/null 2>&1; then
-    pp_mode="$(powerprofilesctl get 2>/dev/null || true)"
-elif command -v tuned-adm >/dev/null 2>&1; then
+if command -v tuned-adm >/dev/null 2>&1; then
     pp_mode="$(tuned-adm active 2>/dev/null | awk -F': ' '/Current active profile:/{print $2}' || true)"
+    [[ -n "$pp_mode" ]] && echo -e "    • Питание ОС : профиль ${pp_mode}"
 fi
-[[ -n "$pp_mode" ]] && echo -e "    • Питание ОС : профиль ${pp_mode}"
 
 if command -v mokutil >/dev/null 2>&1; then
     if mokutil --sb-state 2>/dev/null | grep -qi "enabled"; then

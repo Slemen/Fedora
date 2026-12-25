@@ -23,7 +23,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SELF_SCRIPT="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
 PARENT_PID=$$
 SUDO_PID=""
-ORIG_DIR="$(pwd)"
 TMP_TAR=""
 TMP_ZIP=""
 WORK_BASE=""
@@ -93,7 +92,7 @@ wait_for_dnf_lock() {
 
 check_network() {
     local fed_rel attempt
-    fed_rel="$(rpm -E %fedora 2>/dev/null || echo 43)"
+    fed_rel="$(rpm -E %fedora 2>/dev/null || echo 45)"
     for attempt in 1 2 3; do
         if curl -fsI --connect-timeout 5 --max-time 10 "https://mirrors.fedoraproject.org/metalink?repo=fedora-${fed_rel}&arch=x86_64" >/dev/null 2>&1 || \
            ping -c 1 -W 3 fedoraproject.org >/dev/null 2>&1; then
@@ -181,7 +180,6 @@ init_sudo_keepalive() {
 }
 
 on_exit() {
-    cd "$ORIG_DIR" 2>/dev/null || true
     [[ -n "$TMP_TAR" ]] && rm -f "$TMP_TAR"
     [[ -n "$TMP_ZIP" ]] && rm -f "$TMP_ZIP"
     if [[ -n "$WORK_BASE" && -d "$WORK_BASE" ]]; then
@@ -474,7 +472,7 @@ EOF
     sudo systemctl daemon-reload
     sudo systemctl reset-failed nvidia-powerd.service 2>/dev/null || true
     sudo systemctl enable nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service nvidia-powerd.service 2>/dev/null || true
-    if dnf info intel-vpl-gpu-rt >/dev/null 2>&1; then
+    if ! rpm -q intel-vpl-gpu-rt >/dev/null 2>&1 && dnf info intel-vpl-gpu-rt >/dev/null 2>&1; then
         sudo dnf install -y intel-vpl-gpu-rt
     fi
     wait_nvidia_akmod
@@ -562,7 +560,7 @@ step_2_software_and_env() {
         fi
     fi
     sudo dnf install -y --setopt=allow_vendor_change=1 gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav libfreeaptx libldac fdk-aac
-    sudo dnf install -y libva-nvidia-driver 2>/dev/null || sudo dnf install -y nvidia-vaapi-driver 2>/dev/null || true
+    sudo dnf install -y libva-nvidia-driver 2>/dev/null || true
 
     echo -e "\n${YELLOW}[2/5] Установка Steam, превью, утилит и словарей...${NC}"
     sudo dnf install -y steam fish kate android-tools hunspell-ru unzip \
@@ -649,7 +647,6 @@ export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
 export __GL_SHADER_DISK_CACHE_PATH="$HOME/.cache/nvidia/GLCache"
 export MESA_SHADER_CACHE_MAX_SIZE=10G
 export DXVK_ENABLE_NVAPI=1
-export PROTON_ENABLE_NVAPI=1
 mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" 2>/dev/null || true
 
 if [[ -n "$FPS_LIMIT" ]]; then
