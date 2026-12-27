@@ -363,29 +363,6 @@ LANGUAGE=ru:uk:en_US
 EOF
 }
 
-configure_snapper_allow_users() {
-    local cfg_file="/etc/snapper/configs/root"
-    local desired_users="$1"
-    [[ -f "$cfg_file" && -n "$desired_users" && "$desired_users" != "root" ]] || return 0
-
-    sudo python3 - "$cfg_file" "$desired_users" << 'PY'
-import pathlib, re, sys
-cfg_path = pathlib.Path(sys.argv[1])
-desired = [u.strip() for u in sys.argv[2].split(",") if u.strip() and u.strip() != "root"]
-if not desired: sys.exit(0)
-text = cfg_path.read_text(encoding="utf-8", errors="replace")
-match = re.search(r'(?m)^\s*ALLOW_USERS\s*=\s*"([^"]*)"', text)
-current = [u.strip() for u in re.split(r'[,\s]+', match.group(1)) if u.strip() and u.strip() != "root"] if match else []
-merged = list(dict.fromkeys(current + desired))
-new_line = f'ALLOW_USERS="{" ".join(merged)}"'
-if match:
-    text = re.sub(r'(?m)^\s*ALLOW_USERS\s*=\s*"[^"]*"', new_line, text, count=1)
-else:
-    text = text.rstrip() + "\n" + new_line + "\n"
-cfg_path.write_text(text, encoding="utf-8")
-PY
-}
-
 configure_snapper_dnf_hook() {
     sudo tee /usr/local/bin/dnf-snapper-pre >/dev/null <<'EOF'
 #!/bin/bash
@@ -453,9 +430,10 @@ step_1_base_and_nvidia() {
         if command -v restorecon >/dev/null 2>&1; then sudo restorecon -F /.snapshots 2>/dev/null || true; fi
     fi
     sudo snapper -c root set-config SYNC_ACL=yes TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_LIMIT=10 NUMBER_LIMIT_IMPORTANT=5 EMPTY_PRE_POST_CLEANUP=yes
-    configure_snapper_allow_users "$TARGET_USER"
-    if ! sudo snapper -c root get-config 2>/dev/null | grep -E "ALLOW_USERS.*\b${TARGET_USER}\b" >/dev/null; then
-        sudo snapper -c root set-config ALLOW_USERS="$TARGET_USER"
+    local cur_allow
+    cur_allow="$(sudo snapper -c root get-config 2>/dev/null | awk '/^[[:space:]]*ALLOW_USERS[[:space:]]*[|│]/{sub(/^[^|│]*[|│]/, "");gsub(/"/, "");gsub(/,/, " ");gsub(/^[[:space:]]+|[[:space:]]+$/, "");gsub(/[[:space:]]+/, " ");print; exit}' || true)"
+    if [[ " $cur_allow " != *" ${TARGET_USER} "* ]]; then
+        sudo snapper -c root set-config ALLOW_USERS="${cur_allow:+${cur_allow} }${TARGET_USER}"
     fi
     sudo systemctl enable --now snapper-cleanup.timer
     sudo systemctl disable --now snapper-timeline.timer 2>/dev/null || true
