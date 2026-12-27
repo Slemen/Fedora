@@ -279,6 +279,7 @@ wait_nvidia_akmod() {
     latest_kver="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
     target_kver="${latest_kver:-$running_kver}"
 
+    sudo rm -f "/var/cache/akmods/nitro-build-${target_kver}.log" 2>/dev/null || true
     sleep 3
     local initial_busy=0 initial_built=0
     pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1 && initial_busy=1
@@ -286,6 +287,7 @@ wait_nvidia_akmod() {
 
     if [[ $initial_built -eq 0 && $initial_busy -eq 0 ]] && command -v akmods >/dev/null 2>&1; then
         sudo mkdir -p /var/cache/akmods
+        sudo find /var/cache/akmods -maxdepth 3 -type f -name "*nvidia*${target_kver}*fail*" -delete 2>/dev/null || true
         sudo sh -c 'akmods --kernels "$1" >"$2" 2>&1' _ "$target_kver" "/var/cache/akmods/nitro-build-${target_kver}.log" &
     fi
 
@@ -569,6 +571,7 @@ step_2_software_and_env() {
     ensure_local_repo
 
     local steam_desktop="$USER_HOME/.local/share/applications/steam.desktop"
+    local steam_changed=0
     if [[ ! -f "$steam_desktop" ]]; then
         run_as_user mkdir -p "$USER_HOME/.local/share/applications"
         run_as_user tee "$steam_desktop" > /dev/null << 'EOF'
@@ -583,6 +586,19 @@ Categories=Network;FileTransfer;Game;
 MimeType=x-scheme-handler/steam;x-scheme-handler/steamlink;
 PrefersNonDefaultGPU=false
 EOF
+        steam_changed=1
+    elif ! grep -qE '^PrefersNonDefaultGPU=false$' "$steam_desktop"; then
+        backup_user_file "$steam_desktop"
+        if grep -qE '^PrefersNonDefaultGPU=' "$steam_desktop"; then
+            run_as_user sed -i 's/^PrefersNonDefaultGPU=.*/PrefersNonDefaultGPU=false/' "$steam_desktop"
+        elif grep -qE '^\[Desktop Entry\]' "$steam_desktop"; then
+            run_as_user sed -i '0,/^\[Desktop Entry\]/a PrefersNonDefaultGPU=false' "$steam_desktop"
+        else
+            printf '\n[Desktop Entry]\nPrefersNonDefaultGPU=false\n' | run_as_user tee -a "$steam_desktop" >/dev/null
+        fi
+        steam_changed=1
+    fi
+    if [[ "$steam_changed" -eq 1 ]]; then
         local target_uid; target_uid="$(id -u "$TARGET_USER" 2>/dev/null || true)"
         if [[ -n "$target_uid" && -S "/run/user/${target_uid}/bus" ]]; then
             run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" kbuildsycoca6 >/dev/null 2>&1 || true
@@ -1061,6 +1077,7 @@ EOF
         echo -e "[Unit]\nWants=linuwu-sense-rebuild.service\nAfter=linuwu-sense-rebuild.service" | sudo tee /etc/systemd/system/damx-daemon.service.d/wait-module.conf > /dev/null
         sudo systemctl daemon-reload
         sudo systemctl enable linuwu-sense-rebuild.service
+        sudo systemctl enable damx-daemon.service 2>/dev/null || true
         sudo depmod -a "$running_kver" 2>/dev/null || true
         local init_mod_path
         init_mod_path="$(modinfo -k "$running_kver" -n linuwu_sense 2>/dev/null || true)"

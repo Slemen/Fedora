@@ -244,7 +244,6 @@ fi
 
 # 9. Кодеки FFmpeg, Bluetooth-аудио и живой VA-API
 missing_9=()
-command -v ffmpeg >/dev/null 2>&1 || missing_9+=("ffmpeg")
 for pkg in ffmpeg libfreeaptx libldac fdk-aac gstreamer1-plugins-bad-freeworld gstreamer1-plugins-ugly gstreamer1-plugin-libav; do
     rpm -q "$pkg" >/dev/null 2>&1 || missing_9+=("$pkg")
 done
@@ -363,8 +362,14 @@ else
 fi
 
 # 15. Службы systemd
-FAILED_UNITS=$(systemctl --failed --no-legend 2>/dev/null | grep -c . || true)
-[[ "$FAILED_UNITS" -eq 0 ]] && ok "15. Упавшие системные службы systemd отсутствуют" || fail "15. Обнаружены упавшие службы systemd ($FAILED_UNITS шт.)" "15"
+if ! failed_out="$(systemctl --failed --no-legend 2>/dev/null)"; then
+    fail "15. Не удалось получить список упавших служб systemd" "15"
+elif [[ -z "$failed_out" ]]; then
+    ok "15. Упавшие системные службы systemd отсутствуют"
+else
+    FAILED_UNITS="$(grep -c . <<< "$failed_out")"
+    fail "15. Обнаружены упавшие службы systemd ($FAILED_UNITS шт.)" "15"
+fi
 
 # 16. Локаль и часовой пояс Europe/Kyiv
 CURRENT_TZ="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
