@@ -627,7 +627,7 @@ done
 
 if [[ $# -eq 0 ]]; then
     echo "Использование в Steam: nvgame [-p] [-f FPS] %command%" >&2
-    echo "  -p, --pcores      Привязать к P-ядрам (taskset + WINE_CPU_TOPOLOGY)" >&2
+    echo "  -p, --pcores      Установить WINE_CPU_TOPOLOGY (8 P-ядер) без taskset" >&2
     echo "  -f, --fps <число> Ограничить FPS через DXVK_CONFIG (например: 90 или 120)" >&2
     exit 1
 fi
@@ -652,7 +652,7 @@ if [[ -n "$FPS_LIMIT" ]]; then
     fi
 fi
 
-if [[ "$USE_PCORES" -eq 1 && -r /sys/devices/cpu_core/cpus ]] && command -v taskset >/dev/null 2>&1; then
+if [[ "$USE_PCORES" -eq 1 && -r /sys/devices/cpu_core/cpus ]]; then
     p_cpus="$(< /sys/devices/cpu_core/cpus)"
     if [[ -n "$p_cpus" ]]; then
         topo_arr=()
@@ -671,11 +671,10 @@ if [[ "$USE_PCORES" -eq 1 && -r /sys/devices/cpu_core/cpus ]] && command -v task
             export WINE_CPU_TOPOLOGY="${#topo_arr[@]}:${topo_arr[*]}"
             unset IFS
         fi
-        exec taskset -c "$p_cpus" "$@"
     fi
 fi
 
-exec "$@"
+exec systemd-inhibit --what=idle:sleep:handle-lid-switch --who="nvgame" --why="Game is running" "$@"
 EOF
     sudo chmod 0755 /usr/local/bin/nvgame
     if command -v restorecon >/dev/null 2>&1; then sudo restorecon -F /usr/local/bin/nvgame || true; fi
