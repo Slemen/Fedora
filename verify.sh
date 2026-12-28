@@ -157,7 +157,7 @@ for ps_dir in /sys/class/power_supply/*; do
         [[ -f "$ps_dir/online" && "$(cat "$ps_dir/online" 2>/dev/null || true)" == "1" ]] && { on_ac=1; break; }
     fi
 done
-if grep -qi "Supported" <<< "$dyn_boost_line"; then
+if grep -qiE ':[[:space:]]*Supported([[:space:]]|$)' <<< "$dyn_boost_line"; then
     if [[ $on_ac -eq 1 ]]; then
         systemctl is-active --quiet nvidia-powerd.service 2>/dev/null || missing_3+=("nvidia-powerd не активен")
     else
@@ -298,7 +298,7 @@ if [[ -x /usr/local/bin/nvgame ]]; then
         || missing_11+=("nvgame: нет поддержки -p (P-cores)")
     grep -q 'FPS_LIMIT' /usr/local/bin/nvgame 2>/dev/null \
         || missing_11+=("nvgame: нет поддержки -f (FPS limiter)")
-    grep -q 'systemd-inhibit' /usr/local/bin/nvgame 2>/dev/null \n        || missing_11+=("nvgame: нет systemd-inhibit (сон не блокируется)")
+    grep -q 'systemd-inhibit' /usr/local/bin/nvgame 2>/dev/null \        || missing_11+=("nvgame: нет systemd-inhibit (сон не блокируется)")
 fi
 
 grep -q "PrefersNonDefaultGPU=false" "$USER_HOME/.local/share/applications/steam.desktop" 2>/dev/null \
