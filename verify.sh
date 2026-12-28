@@ -97,7 +97,7 @@ snapper_user_ok=0
 snapper_cfg_exists=0
 if sudo test -f /etc/snapper/configs/root; then
     snapper_cfg_exists=1
-    allow_users_val="$(sudo awk -F'"' '/^[[:space:]]*ALLOW_USERS=/{print $2; exit}' /etc/snapper/configs/root 2>/dev/null || true)"
+    allow_users_val="$(sudo awk -F'=' '/^[[:space:]]*ALLOW_USERS=/{val=$2; gsub(/"/, "", val); gsub(/^[[:space:]]+|[[:space:]]+$/, "", val); print val; exit}' /etc/snapper/configs/root 2>/dev/null || true)"
     allow_users_arr=()
     IFS=', ' read -ra allow_users_arr <<< "$allow_users_val" || true
     for u in "${allow_users_arr[@]}"; do
@@ -266,7 +266,7 @@ if [[ -n "$target_uid" && -S "/run/user/${target_uid}/pipewire-0" ]] && command 
     pw_meta_out="$(run_as_user env XDG_RUNTIME_DIR="/run/user/${target_uid}" pw-metadata -n settings 2>/dev/null || true)"
     grep -qE "key:'clock\.rate'[[:space:]]+value:'48000'" <<< "$pw_meta_out" && pw_ok=1
 fi
-if [[ "$pw_ok" -eq 0 ]] && grep -qE "default\.clock\.rate[[:space:]]*=[[:space:]]*48000" /usr/share/pipewire/pipewire.conf 2>/dev/null; then
+if [[ "$pw_ok" -eq 0 ]] && grep -qE "^[[:space:]]*#?[[:space:]]*default\.clock\.rate[[:space:]]*=[[:space:]]*48000" /usr/share/pipewire/pipewire.conf 2>/dev/null; then
     pw_ok=1
 fi
 if [[ "$pw_ok" -eq 1 ]]; then

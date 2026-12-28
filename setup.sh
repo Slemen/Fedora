@@ -616,6 +616,12 @@ while [[ $# -gt 0 ]]; do
             FPS_LIMIT="$2"
             shift 2
             ;;
+        -h|--help)
+            echo "Использование в Steam: nvgame [-p] [-f FPS] %command%"
+            echo "  -p, --pcores      Установить WINE_CPU_TOPOLOGY (8 P-ядер) без taskset"
+            echo "  -f, --fps <число> Ограничить FPS через DXVK_CONFIG (например: 90 или 120)"
+            exit 0
+            ;;
         --)
             shift
             break
@@ -1069,7 +1075,7 @@ EOF
     local dest_archive="${archive_store}/$(basename "$local_archive")"
     if [[ "$local_archive" != "$dest_archive" ]]; then
         mv -f "$local_archive" "$dest_archive" 2>/dev/null || run_as_user mv -f "$local_archive" "$dest_archive"
-        chown "$TARGET_USER:$(id -gn "$TARGET_USER")" "$dest_archive" 2>/dev/null || true
+        sudo chown "$TARGET_USER:$(id -gn "$TARGET_USER")" "$dest_archive" 2>/dev/null || true
     fi
 
     rm -rf "$WORK_BASE"; WORK_BASE=""
