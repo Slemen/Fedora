@@ -84,7 +84,7 @@
 * [ ] **1.1. Проверка Secure Boot, сети, диска и настройка DNF5:** вывод предупреждения при включённом Secure Boot, проверка доступности `fedoraproject.org` (с трёхкратным повтором), проверка свободного места на `/` (не менее 3 ГБ), оптимизация `[main]` в DNF5 (`defaultyes=True`, `ip_resolve=4`, `max_parallel_downloads=5`) со стандартным автоматическим выбором ближайших зеркал Fedora и RPM Fusion.
 * [ ] **1.2. Подключение репозиториев:** активация RPM Fusion (Free и Nonfree) и метаданных AppStream (`rpmfusion-free-appstream-data`, `rpmfusion-nonfree-appstream-data` для KDE Discover).
 * [ ] **1.3. Локаль и часовой пояс:** установка `glibc-langpack-uk` и `glibc-langpack-ru`, настройка `LANG=ru_RU.UTF-8` и `uk_UA.UTF-8` для числовых и денежных форматов (с очисткой `LC_TIME=` из `/etc/locale.conf` и записью `~/.config/plasma-localerc` без `LC_TIME` с сохранением резервной копии `.pre-nitro.bak`), установка часового пояса `Europe/Kyiv`.
-* [ ] **1.4. Обновление системы, репозиторий и Btrfs Assistant + Snapper:** полное обновление пакетов, установка `btrfs-assistant`, `snapper`, `libdnf5-plugin-actions`, `git` и (опционально) `ntsync-autoload`; быстрое автоклонирование репозитория (`--depth=1`) в `~/Документы/Fedora` (или `~/Documents/Fedora`); создание конфигурации `root` (`SYNC_ACL=yes`, `TIMELINE_CREATE=no`, `NUMBER_CLEANUP=yes`, `NUMBER_LIMIT=10`, `NUMBER_LIMIT_IMPORTANT=5`, `EMPTY_PRE_POST_CLEANUP=yes`, `restorecon -F /.snapshots`), безопасное слияние пользователя в `ALLOW_USERS`, включение `snapper-cleanup.timer` (и отключение `snapper-timeline.timer`), а также настройка автоснимков при транзакциях DNF5 через `/usr/local/bin/dnf-snapper-{pre,post}` и `/etc/dnf/libdnf5-plugins/actions.d/snapper.actions`.
+* [ ] **1.4. Обновление системы, репозиторий и Btrfs Assistant + Snapper:** полное обновление пакетов, установка `snapper`, `libdnf5-plugin-actions`, `git`, (опционально) `ntsync-autoload` и **Btrfs Assistant 3.1.0** (если в репозиториях Fedora доступна только версия `< 3.0`, автоматически собирается официальный rootless-релиз `3.1.0` из GitLab с очисткой временных `-devel` пакетов и настройкой D-Bus/Polkit/SELinux); быстрое автоклонирование репозитория (`--depth=1`) в `~/Документы/Fedora` (или `~/Documents/Fedora`); создание конфигурации `root` (`SYNC_ACL=yes`, `TIMELINE_CREATE=no`, `NUMBER_CLEANUP=yes`, `NUMBER_LIMIT=10`, `NUMBER_LIMIT_IMPORTANT=5`, `EMPTY_PRE_POST_CLEANUP=yes`, `restorecon -F /.snapshots`), безопасное слияние пользователя в `ALLOW_USERS`, включение `snapper-cleanup.timer` (и отключение `snapper-timeline.timer`), а также настройка автоснимков при транзакциях DNF5 через `/usr/local/bin/dnf-snapper-{pre,post}` и `/etc/dnf/libdnf5-plugins/actions.d/snapper.actions`.
 * [ ] **1.5. Графический стек NVIDIA, управление питанием и Intel:** установка `kernel-devel`, `akmod-nvidia` (с защитой `dnf mark user akmod-nvidia` от `autoremove`), пакета управления питанием/сном `xorg-x11-drv-nvidia-power` (с включением служб `nvidia-suspend`, `nvidia-hibernate`, `nvidia-resume` и `nvidia-powerd.service` для Dynamic Boost с drop-in `SuccessExitStatus=1` — защита от ложного `failed` на железе без поддержки Dynamic Boost), CUDA, 32-битных библиотек `xorg-x11-drv-nvidia-libs.i686`, `vulkan-loader` (`x86_64` и `i686`), `mesa-vulkan-drivers.i686`, `vulkan-tools`, `mesa-demos`, `intel-media-driver` (и опционально `intel-vpl-gpu-rt`); контроль сборки модуля через `akmods` с плавным анимированным спиннером, посекундным таймером, логированием в `nitro-build-<kver>.log` и остановкой при ошибке или таймауте 240 сек.
 * [ ] **1.6. Ядерные и сетевые оптимизации (`sysctl`, модули, Wi-Fi):**
   * Запись параметров в `/etc/sysctl.d/99-nitro-tweaks.conf`: сетевой планировщик CAKE + BBR (`net.core.default_qdisc = cake`, `net.ipv4.tcp_congestion_control = bbr`), оптимизация памяти, ZRAM и CPU (`vm.swappiness = 180`, `vm.max_map_count = 2147483642`, `vm.vfs_cache_pressure = 50`, `vm.compaction_proactiveness = 0`, `kernel.nmi_watchdog = 0`, `kernel.split_lock_mitigate = 0`).
@@ -174,13 +174,13 @@
 
 ### 3. Снимки системы Btrfs (Btrfs Assistant + Snapper)
 
-* Запуск графического интерфейса управления снимками и подразделами Btrfs (через polkit-лаунчер, корректно работает в Wayland-сессии KDE):
+* Запуск графического интерфейса управления снимками и подразделами Btrfs (в версии 3.1.0 интерфейс работает без `root` и нативно в Wayland, а права запрашиваются через Polkit + D-Bus helper):
 
   ```fish
-  btrfs-assistant-launcher
+  btrfs-assistant
   ```
 
-  *(Также можно открывать Btrfs Assistant из меню приложений; прямой запуск `sudo btrfs-assistant` в Wayland может завершаться ошибкой подключения к дисплею.)*
+  *(Также можно открывать Btrfs Assistant из меню приложений; в ветке `3.x` обёртка `btrfs-assistant-launcher` упразднена, а `sudo btrfs-assistant` больше не требуется.)*
 
 * Просмотр списка созданных снимков в терминале:
 
@@ -327,15 +327,15 @@
 
 * **Secure Boot в BIOS/UEFI:**
   Драйвер NVIDIA (`akmod-nvidia`) и драйвер управления вентиляторами Acer (`linuwu_sense`) компилируются локально под вашу систему и не имеют цифровой подписи Microsoft/Fedora. Если Secure Boot включён, ядро Linux перейдёт в режим Lockdown и откажется загружать оба модуля. Перед установкой скриптов обязательно выключите Secure Boot в настройках BIOS (на ноутбуках Acer для доступа к переключателю может потребоваться предварительно задать *Supervisor Password*).
-* **Запуск GUI-приложений с правами root в Wayland:**
-  В среде KDE Plasma на Wayland блокируются прямые вызовы графических программ через `sudo` (например, `sudo btrfs-assistant` завершится ошибкой подключения к X-серверу / Wayland-дисплею). Всегда запускайте Btrfs Assistant через ярлык в меню приложений или команду `btrfs-assistant-launcher`, которая использует безопасную авторизацию Polkit.
+* **Запуск GUI-приложений и работа в Wayland:**
+  В среде KDE Plasma на Wayland блокируются прямые вызовы графических программ через `sudo`. Встроенный в скрипт **Btrfs Assistant 3.1.0** использует rootless-архитектуру: окно запускается обычной командой `btrfs-assistant` (или из меню приложений) от вашего пользователя, а привилегированные операции выполняются через службу `btrfs-assistant-helper` с авторизацией Polkit.
 * **Привязка кнопки Nitro:**
   Аппаратная клавиша Nitro на клавиатуре ноутбука посылает стандартный скан-код. Для её работы откройте: *Параметры системы KDE → Клавиатура → Комбинации клавиш → Добавить команду* → укажите путь `/usr/bin/DAMX` и нажмите физическую клавишу Nitro для сохранения хоткея.
 
 ### 2. Откат изменений и восстановление системы
 
 * **Полный откат системы на снимок Btrfs через графический интерфейс:**
-  1. Запустите `btrfs-assistant-launcher`.
+  1. Запустите `btrfs-assistant`.
   2. Перейдите во вкладку **Snapper** и выберите нужный снимок из списка (например, созданный сразу после Этапа 1 чистый снимок).
   3. Нажмите кнопку **Restore** (Восстановить) и перезагрузите ноутбук. Корневой подтом системы мгновенно вернётся в состояние на момент создания снимка.
 * **Откат снимка из текстовой консоли (TTY), если рабочий стол не загружается:**

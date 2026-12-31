@@ -112,8 +112,18 @@ if [[ -f /etc/dnf/libdnf5-plugins/actions.d/snapper.actions ]] && \
     snapper_hook_ok=1
 fi
 
-if command -v btrfs-assistant >/dev/null 2>&1 && \
-   [[ "$snapper_cfg_exists" -eq 1 && "$snapper_user_ok" -eq 1 && "$snapper_hook_ok" -eq 1 ]] && \
+ba_ok=0
+if command -v btrfs-assistant >/dev/null 2>&1; then
+    if [[ -x /usr/lib/btrfs-assistant/btrfs-assistant-helper || -x /usr/libexec/btrfs-assistant/btrfs-assistant-helper ]]; then
+        [[ -f /usr/share/dbus-1/system-services/org.btrfsassistant.Helper1.service && \
+           -f /usr/share/polkit-1/actions/org.btrfsassistant.policy && \
+           -f /usr/lib/systemd/system/btrfs-assistant-helper.service ]] && ba_ok=1
+    else
+        ba_ok=1
+    fi
+fi
+
+if [[ "$ba_ok" -eq 1 && "$snapper_cfg_exists" -eq 1 && "$snapper_user_ok" -eq 1 && "$snapper_hook_ok" -eq 1 ]] && \
    systemctl is-enabled --quiet snapper-cleanup.timer 2>/dev/null && \
    systemctl is-enabled --quiet fstrim.timer 2>/dev/null; then
     ok " 2. Btrfs Assistant, Snapper (root + ALLOW_USERS), автоснимки DNF5 и таймеры (snapper + fstrim) настроены"

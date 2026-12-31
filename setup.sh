@@ -386,6 +386,68 @@ post_transaction::::/usr/local/bin/dnf-snapper-post
 EOF
 }
 
+install_btrfs_assistant() {
+    local ba_ver="3.1.0"
+    local installed_rpm_ver="" repo_ba_ver=""
+
+    if rpm -q btrfs-assistant >/dev/null 2>&1; then
+        installed_rpm_ver="$(rpm -q --qf '%{VERSION}\n' btrfs-assistant 2>/dev/null | head -n 1 || true)"
+        if [[ -n "$installed_rpm_ver" && "$(printf '%s\n3.0.0\n' "$installed_rpm_ver" | sort -V | head -n 1)" == "3.0.0" ]]; then
+            echo -e "${GREEN}✔ Btrfs Assistant ${installed_rpm_ver} уже установлен.${NC}"
+            return 0
+        fi
+    elif command -v btrfs-assistant >/dev/null 2>&1 && \
+         [[ -x /usr/lib/btrfs-assistant/btrfs-assistant-helper || -x /usr/libexec/btrfs-assistant/btrfs-assistant-helper ]]; then
+        echo -e "${GREEN}✔ Btrfs Assistant 3.x (rootless) уже установлен.${NC}"
+        return 0
+    fi
+
+    repo_ba_ver="$(dnf repoquery -q --latest-limit=1 --queryformat='%{version}\n' btrfs-assistant 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [[ -n "$repo_ba_ver" && "$(printf '%s\n3.0.0\n' "$repo_ba_ver" | sort -V | head -n 1)" == "3.0.0" ]]; then
+        sudo dnf install -y btrfs-assistant
+        return 0
+    fi
+
+    echo -e "${CYAN}[i] В репозиториях Fedora доступна только версия ${repo_ba_ver:-2.2}; собираем официальный Btrfs Assistant ${ba_ver}...${NC}"
+    if rpm -q btrfs-assistant >/dev/null 2>&1; then
+        sudo dnf remove -y --no-autoremove btrfs-assistant
+    fi
+
+    local build_deps=(cmake gcc-c++ btrfs-progs-devel qt6-qtbase-devel qt6-qtsvg-devel qt6-qttools-devel)
+    local added_deps=() dep
+    for dep in "${build_deps[@]}"; do
+        rpm -q "$dep" >/dev/null 2>&1 || added_deps+=("$dep")
+    done
+    if [[ ${#added_deps[@]} -gt 0 ]]; then
+        sudo dnf install -y "${added_deps[@]}"
+    fi
+
+    WORK_BASE="$(mktemp -d /tmp/ba_build.XXXXXX)"
+    local ba_tar="${WORK_BASE}/btrfs-assistant-${ba_ver}.tar.gz"
+    curl -fL --progress-bar --connect-timeout 10 --max-time 180 --retry 2 --retry-delay 2 \
+        "https://gitlab.com/btrfs-assistant/btrfs-assistant/-/archive/${ba_ver}/btrfs-assistant-${ba_ver}.tar.gz" -o "$ba_tar"
+    tar -xzf "$ba_tar" -C "$WORK_BASE"
+
+    cmake -B "${WORK_BASE}/build" -S "${WORK_BASE}/btrfs-assistant-${ba_ver}" \
+        -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_SYSCONFDIR=/etc -DCMAKE_BUILD_TYPE=Release
+    cmake --build "${WORK_BASE}/build" -j"$(nproc)"
+    sudo cmake --install "${WORK_BASE}/build"
+    rm -rf "$WORK_BASE"; WORK_BASE=""
+
+    if [[ ${#added_deps[@]} -gt 0 ]]; then
+        sudo dnf remove -y "${added_deps[@]}" 2>/dev/null || true
+    fi
+
+    if command -v restorecon >/dev/null 2>&1; then
+        sudo restorecon -RF /usr/bin/btrfs-assistant /usr/lib/btrfs-assistant \
+            /usr/lib/systemd/system/btrfs-assistant-helper.service \
+            /usr/share/dbus-1 /usr/share/polkit-1 /etc/btrfs-assistant.conf 2>/dev/null || true
+    fi
+    sudo systemctl daemon-reload
+    sudo systemctl reload dbus-broker 2>/dev/null || sudo systemctl reload dbus 2>/dev/null || true
+    sudo update-desktop-database /usr/share/applications 2>/dev/null || true
+}
+
 # --- 4. ЭТАПЫ НАСТРОЙКИ ---
 
 step_1_base_and_nvidia() {
@@ -422,8 +484,9 @@ step_1_base_and_nvidia() {
     echo -e "\n${YELLOW}[3/7] Локаль, часовой пояс, обновление и Snapper...${NC}"
     configure_locale_and_timezone
     run_inhibited sudo dnf upgrade -y --refresh
-    sudo dnf install -y btrfs-assistant snapper libdnf5-plugin-actions git
+    sudo dnf install -y snapper libdnf5-plugin-actions git
     sudo dnf install -y ntsync-autoload 2>/dev/null || true
+    install_btrfs_assistant
     ensure_local_repo
 
     if [[ ! -f /etc/snapper/configs/root ]]; then
@@ -1129,7 +1192,8 @@ run_verify() {
 case "${1:-}" in
     --step1)   step_1_base_and_nvidia; notify_reboot_required "Этап 1 завершён. Перезагрузите ноутбук для загрузки нового ядра и драйвера NVIDIA."; exit 0 ;;
     --step2)   step_2_software_and_env; notify_reboot_required "Этап 2 завершён. Перезагрузите ноутбук для применения Fish и окружения."; exit 0 ;;
-    --step3)   step_3_damx; notify_reboot_required "Этап 3 завершён. Перезагрузите ноутбук для активации модуля linuwu_sense и DAMX."; exit 0 ;;
+    --step3)           step_3_damx; notify_reboot_required "Этап 3 завершён. Перезагрузите ноутбук для активации модуля linuwu_sense и DAMX."; exit 0 ;;
+    --btrfs-assistant) check_network; wait_for_dnf_lock; init_sudo_keepalive; install_btrfs_assistant; exit 0 ;;
 esac
 
 # --- 6. ГЛАВНОЕ МЕНЮ ---
