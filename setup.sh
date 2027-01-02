@@ -106,7 +106,7 @@ check_network() {
 
 check_secure_boot() {
     if command -v mokutil >/dev/null 2>&1; then
-        if mokutil --sb-state 2>/dev/null | grep -qi "enabled"; then
+        if mokutil --sb-state 2>/dev/null | grep -i "enabled" >/dev/null; then
             echo -e "${YELLOW}[!] ВНИМАНИЕ: В BIOS/UEFI включён Secure Boot!${NC}"
             echo -e "${YELLOW}    Сторонние модули ядра (nvidia и linuwu_sense) не смогут загрузиться без подписи.${NC}"
             echo -e "${YELLOW}    Рекомендуется отключить Secure Boot в настройках BIOS/UEFI.${NC}\n"
@@ -273,11 +273,12 @@ find_akmod_fail_log() {
 }
 
 wait_nvidia_akmod() {
-    local max_wait=240 elapsed=0
-    local running_kver latest_kver target_kver
+    local max_wait=120 ticks=0 max_ticks=$(( 120 * 5 )) elapsed=0
+    local running_kver latest_kver target_kver kver_short
     running_kver="$(uname -r)"
     latest_kver="$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
     target_kver="${latest_kver:-$running_kver}"
+    kver_short="${target_kver%.x86_64}"
 
     sudo rm -f "/var/cache/akmods/nitro-build-${target_kver}.log" 2>/dev/null || true
     sleep 3
@@ -293,35 +294,58 @@ wait_nvidia_akmod() {
 
     local spin_chars=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
     local spin_len=${#spin_chars[@]}
+    local busy=0 built=0 fail_logs="" phase="подготовка   "
 
-    while [[ $elapsed -lt $max_wait ]]; do
-        local busy=0 built=0 fail_logs=""
-        pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1 && busy=1
-        (rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver") && built=1
-        fail_logs="$(find_akmod_fail_log "$target_kver")"
+    while [[ $ticks -lt $max_ticks ]]; do
+        elapsed=$(( ticks / 5 ))
+        if (( ticks % 5 == 0 )); then
+            busy=0; built=0
+            pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1 && busy=1
+            (rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver") && built=1
+            fail_logs="$(find_akmod_fail_log "$target_kver")"
 
-        if [[ $built -eq 0 && -n "$fail_logs" && $busy -eq 0 ]]; then
-            printf "\r  ${RED}✗ Ошибка сборки akmods. Хвост %s:\033[K${NC}\n" "$fail_logs"
-            tail -n 15 "$fail_logs" 2>/dev/null || true
-            return 1
-        fi
-        if [[ $built -eq 0 && $busy -eq 0 && $elapsed -ge 15 ]]; then
-            printf "\r  ${RED}✗ Сборка akmods завершилась, но модуль NVIDIA для ядра %s не найден.\033[K${NC}\n" "$target_kver"
-            return 1
-        fi
-        if [[ $built -eq 1 && $busy -eq 0 && $elapsed -ge 5 ]]; then
-            printf "\r  ${GREEN}✔${NC} Модуль NVIDIA для ядра %s успешно собран за %s сек.\033[K\n" "$target_kver" "$elapsed"
-            return 0
+            if [[ $built -eq 1 && $busy -eq 1 ]]; then
+                phase="финализация  "
+            elif pgrep -f "(^|/)(cc1|gcc|clang|ld|make)([[:space:]]|$)" >/dev/null 2>&1; then
+                phase="компиляция   "
+            elif [[ $busy -eq 1 ]]; then
+                phase="упаковка kmod"
+            else
+                phase="проверка     "
+            fi
+
+            if [[ $built -eq 0 && -n "$fail_logs" && $busy -eq 0 ]]; then
+                printf "\r  ${RED}✗ Ошибка сборки akmods. Хвост %s:\033[K${NC}\n" "$fail_logs"
+                tail -n 15 "$fail_logs" 2>/dev/null || true
+                return 1
+            fi
+            if [[ $built -eq 0 && $busy -eq 0 && $elapsed -ge 15 ]]; then
+                printf "\r  ${RED}✗ Сборка akmods завершилась, но модуль NVIDIA для ядра %s не найден.\033[K${NC}\n" "$target_kver"
+                return 1
+            fi
+            if [[ $built -eq 1 && $busy -eq 0 && $elapsed -ge 5 ]]; then
+                printf "\r  ${GREEN}✔${NC} Модуль NVIDIA (%s) собран за ${GREEN}%dс${NC}\033[K\n" "$kver_short" "$elapsed"
+                return 0
+            fi
         fi
 
-        local sp_icon="${spin_chars[$(( elapsed % spin_len ))]}"
-        printf "\r  ${CYAN}%s${NC} Сборка модуля NVIDIA (%s) — ${YELLOW}%dс${NC} / макс. %dс\033[K" "$sp_icon" "$target_kver" "$elapsed" "$max_wait"
-        sleep 1
-        ((++elapsed))
+        local sp_icon="${spin_chars[$(( ticks % spin_len ))]}"
+        local pulse_pos=$(( ticks % 10 )) bar="" idx
+        for idx in 0 1 2 3 4 5 6 7 8 9; do
+            if [[ $idx -eq $pulse_pos || $idx -eq $(( (pulse_pos + 1) % 10 )) ]]; then
+                bar+="${CYAN}━${NC}"
+            else
+                bar+="${DIM}─${NC}"
+            fi
+        done
+        printf "\r  ${CYAN}%s${NC} NVIDIA ${DIM}(%s)${NC} · %s  %b  ${YELLOW}%3dс${NC} ${DIM}/ %dс${NC}\033[K" \
+            "$sp_icon" "$kver_short" "$phase" "$bar" "$elapsed" "$max_wait"
+        sleep 0.2
+        ((++ticks))
     done
 
     if rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver"; then
-        printf "\r  ${GREEN}✔${NC} Модуль NVIDIA для ядра %s собран за %s сек.\033[K\n" "$target_kver" "$elapsed"
+        printf "\r  ${GREEN}✔${NC} Модуль NVIDIA (%s) собран за ${GREEN}%dс${NC}\033[K\n" "$kver_short" "$elapsed"
         return 0
     fi
 
@@ -485,7 +509,9 @@ step_1_base_and_nvidia() {
     configure_locale_and_timezone
     run_inhibited sudo dnf upgrade -y --refresh
     sudo dnf install -y snapper libdnf5-plugin-actions git
-    sudo dnf install -y ntsync-autoload 2>/dev/null || true
+    if ! sudo dnf install -y ntsync-autoload; then
+        echo -e "${YELLOW}[!] Не удалось установить ntsync-autoload — пункт 7 диагностики может дать FAIL.${NC}"
+    fi
     install_btrfs_assistant
     ensure_local_repo
 
@@ -500,13 +526,14 @@ step_1_base_and_nvidia() {
         sudo snapper -c root set-config ALLOW_USERS="${cur_allow:+${cur_allow} }${TARGET_USER}"
     fi
     sudo systemctl enable --now snapper-cleanup.timer
+    sudo systemctl enable --now fstrim.timer 2>/dev/null || true
     sudo systemctl disable --now snapper-timeline.timer 2>/dev/null || true
     configure_snapper_dnf_hook
 
     echo -e "\n${YELLOW}[4/7] Установка драйвера NVIDIA, Power/Sleep, CUDA, Vulkan и intel-media-driver...${NC}"
     run_inhibited sudo dnf install -y \
         kernel-devel akmod-nvidia xorg-x11-drv-nvidia-power xorg-x11-drv-nvidia-cuda xorg-x11-drv-nvidia-libs.i686 \
-        vulkan-loader vulkan-loader.i686 mesa-vulkan-drivers.i686 vulkan-tools mesa-demos intel-media-driver
+        vulkan-loader vulkan-loader.i686 mesa-vulkan-drivers.i686 vulkan-tools mesa-demos intel-media-driver libva-utils
     sudo dnf mark user akmod-nvidia
     sudo mkdir -p /etc/systemd/system/nvidia-powerd.service.d
     sudo tee /etc/systemd/system/nvidia-powerd.service.d/override.conf > /dev/null << 'EOF'
@@ -556,12 +583,12 @@ install iTCO_wdt /bin/true
 install iTCO_vendor_support /bin/true
 EOF
     sudo modprobe -r iTCO_wdt iTCO_vendor_support 2>/dev/null || true
-    if sudo grubby --info=ALL 2>/dev/null | grep -q "iTCO_wdt" || \
+    if sudo grubby --info=ALL 2>/dev/null | grep "iTCO_wdt" >/dev/null || \
        sudo grep -rqs "iTCO_wdt" /boot/loader/entries/ 2>/dev/null; then
         sudo grubby --update-kernel=ALL --remove-args="modprobe.blacklist=iTCO_wdt,iTCO_vendor_support"
     fi
     if rpm -q akmod-nvidia >/dev/null 2>&1 && \
-       ! sudo grubby --info=DEFAULT 2>/dev/null | grep -q "modprobe.blacklist=nouveau"; then
+       ! sudo grubby --info=DEFAULT 2>/dev/null | grep "modprobe.blacklist=nouveau" >/dev/null; then
         sudo grubby --update-kernel=ALL --args="modprobe.blacklist=nouveau,nova_core"
     fi
 
@@ -985,7 +1012,7 @@ step_3_damx() {
 
     echo -e "\n${YELLOW}[2/3] Поиск или загрузка архива DAMX...${NC}"
     local local_archive
-    local_archive="$(find "$USER_HOME" -maxdepth 3 -name "DAMX-*.tar.xz" ! -path "*/damx-archives/*" 2>/dev/null | sort -V | tail -n 1 || true)"
+    local_archive="$(find "$USER_HOME" -maxdepth 4 -name "DAMX-*.tar.xz" ! -path "*/damx-archives/*" 2>/dev/null | sort -V | tail -n 1 || true)"
 
     if [[ -z "$local_archive" || ! -f "$local_archive" ]]; then
         echo -e "${CYAN}Загрузка релиза DAMX с GitHub...${NC}"
@@ -1009,7 +1036,11 @@ step_3_damx() {
         local_archive="$(find "$archive_store" -maxdepth 2 -name "DAMX-*.tar.xz" 2>/dev/null | sort -V | tail -n 1 || true)"
     fi
 
-    if [[ -z "$local_archive" || ! -f "$local_archive" ]] || ! tar -tJf "$local_archive" >/dev/null 2>&1; then
+    local archive_ok=0
+    if [[ -n "$local_archive" && -f "$local_archive" ]]; then
+        (tar -tJf "$local_archive" >/dev/null 2>&1 || sudo tar -tJf "$local_archive" >/dev/null 2>&1) && archive_ok=1
+    fi
+    if [[ $archive_ok -eq 0 ]]; then
         echo -e "${RED}Архив DAMX-*.tar.xz не найден или повреждён!${NC}" >&2
         echo -e "${YELLOW}Скачайте архив вручную на GitHub: PXDiv / Div-Acer-Manager-Max -> Releases${NC}" >&2
         echo -e "${YELLOW}и положите его в ${docs_dir}, после чего запустите Этап 3 снова.${NC}" >&2
@@ -1018,7 +1049,7 @@ step_3_damx() {
 
     echo -e "\n${YELLOW}[3/3] Распаковка, сборка и регистрация автопересборки...${NC}"
     mkdir -p "$work_damx"
-    tar -xJf "$local_archive" -C "$work_damx"
+    tar -xJf "$local_archive" -C "$work_damx" 2>/dev/null || sudo tar -xJf "$local_archive" -C "$work_damx"
 
     if command -v dkms >/dev/null 2>&1; then
         while IFS= read -r dkms_entry; do
@@ -1074,6 +1105,12 @@ step_3_damx() {
     sudo modprobe -r linuwu_sense 2>/dev/null || true
     chmod +x "$install_script"
     ( cd "$(dirname "$install_script")" && sudo env HOME="$USER_HOME" ./"$(basename "$install_script")" </dev/tty )
+    local damx_user_dir
+    for damx_user_dir in "$USER_HOME/.config/DAMX" "$USER_HOME/.local/share/DAMX" "$USER_HOME/.config/Div-Acer-Manager-Max" "$USER_HOME/.local/share/Div-Acer-Manager-Max"; do
+        if [[ -e "$damx_user_dir" ]]; then
+            sudo chown -R "$TARGET_USER:$(id -gn "$TARGET_USER")" "$damx_user_dir" 2>/dev/null || true
+        fi
+    done
 
     if command -v restorecon >/dev/null 2>&1; then
         sudo restorecon -RF /usr/bin/DAMX /usr/local/bin/DAMX /usr/lib/systemd/system/damx* /etc/systemd/system/damx* 2>/dev/null || true
@@ -1137,7 +1174,7 @@ EOF
     run_as_user mkdir -p "$archive_store"
     local dest_archive="${archive_store}/$(basename "$local_archive")"
     if [[ "$local_archive" != "$dest_archive" ]]; then
-        mv -f "$local_archive" "$dest_archive" 2>/dev/null || run_as_user mv -f "$local_archive" "$dest_archive"
+        mv -f "$local_archive" "$dest_archive" 2>/dev/null || run_as_user mv -f "$local_archive" "$dest_archive" 2>/dev/null || sudo mv -f "$local_archive" "$dest_archive"
         sudo chown "$TARGET_USER:$(id -gn "$TARGET_USER")" "$dest_archive" 2>/dev/null || true
     fi
 

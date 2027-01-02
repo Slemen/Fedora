@@ -52,7 +52,7 @@ echo -e "${DIM}─────────────────────�
 
 # Проверка Secure Boot в начале диагностики
 if command -v mokutil >/dev/null 2>&1; then
-    if mokutil --sb-state 2>/dev/null | grep -qi "enabled"; then
+    if mokutil --sb-state 2>/dev/null | grep -i "enabled" >/dev/null; then
         echo -e "${RED}[!] ВНИМАНИЕ: В BIOS/UEFI включён Secure Boot!${NC}"
         echo -e "${RED}    Модули nvidia и linuwu_sense не загрузятся без MOK-подписи.${NC}"
         echo -e "${RED}    Отключите Secure Boot в настройках BIOS/UEFI ноутбука.${NC}\n"
@@ -262,6 +262,8 @@ if command -v vainfo >/dev/null 2>&1; then
     vainfo_out="$(run_as_user vainfo 2>/dev/null || run_as_user vainfo --display drm 2>/dev/null || true)"
     (grep -qi "Intel iHD" <<< "$vainfo_out" && grep -q "VAEntrypointVLD" <<< "$vainfo_out") \
         || missing_9+=("VA-API Intel iHD не активен")
+else
+    missing_9+=("vainfo (libva-utils) не установлен")
 fi
 if [[ ${#missing_9[@]} -eq 0 ]]; then
     ok " 9. Кодеки FFmpeg, Bluetooth-кодеки (aptx/ldac/aac) и живой VA-API (Intel iHD + NVIDIA) работают"
@@ -294,7 +296,7 @@ for pkg in hunspell-ru; do
     rpm -q "$pkg" >/dev/null 2>&1 || missing_11+=("$pkg")
 done
 if command -v flatpak >/dev/null 2>&1; then
-    flatpak remotes --columns=name 2>/dev/null | grep -qx "flathub" || missing_11+=("flatpak: нет flathub")
+    flatpak remotes --columns=name 2>/dev/null | grep -x "flathub" >/dev/null || missing_11+=("flatpak: нет flathub")
 fi
 [[ -x /usr/local/bin/nvgame ]] || missing_11+=("/usr/local/bin/nvgame")
 if [[ -x /usr/local/bin/nvgame ]]; then
@@ -324,8 +326,8 @@ fi
 if grep -qE '^[[:space:]]*blacklist[[:space:]]+iTCO_wdt([[:space:]]|$)' /etc/modprobe.d/watchdog.conf 2>/dev/null && \
    grep -qE '^[[:space:]]*install[[:space:]]+iTCO_wdt[[:space:]]+/bin/true([[:space:]]|$)' /etc/modprobe.d/watchdog.conf 2>/dev/null && \
    ! grep -q "^iTCO_wdt[[:space:]]" <<< "$LSMOD_OUT" && \
-   ! sudo grubby --info=ALL 2>/dev/null | grep -q "iTCO_wdt" && \
-   sudo grubby --info=DEFAULT 2>/dev/null | grep -q "modprobe.blacklist=nouveau" && \
+   ! sudo grubby --info=ALL 2>/dev/null | grep "iTCO_wdt" >/dev/null && \
+   sudo grubby --info=DEFAULT 2>/dev/null | grep "modprobe.blacklist=nouveau" >/dev/null && \
    grep -qE '(^|[[:space:]])modprobe\.blacklist=[^[:space:]]*nouveau' /proc/cmdline 2>/dev/null; then
     ok "12. Таймер iTCO_wdt заблокирован (modprobe.d + выгружен), во всех ядрах GRUB чисто и blacklist nouveau цел"
 else
@@ -469,7 +471,7 @@ if command -v tuned-adm >/dev/null 2>&1; then
 fi
 
 if command -v mokutil >/dev/null 2>&1; then
-    if mokutil --sb-state 2>/dev/null | grep -qi "enabled"; then
+    if mokutil --sb-state 2>/dev/null | grep -i "enabled" >/dev/null; then
         echo -e "    • Безопасность: Secure Boot ${RED}ВКЛЮЧЁН [!]${NC}"
     else
         echo -e "    • Безопасность: Secure Boot отключён (OK)"
