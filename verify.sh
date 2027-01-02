@@ -178,7 +178,7 @@ for svc in nvidia-suspend.service nvidia-hibernate.service nvidia-resume.service
     systemctl is-enabled --quiet "$svc" 2>/dev/null || missing_3+=("$svc")
 done
 if command -v vulkaninfo >/dev/null 2>&1; then
-    vulkan_sum="$(run_as_user vulkaninfo --summary 2>/dev/null || true)"
+    vulkan_sum="$(run_as_user vulkaninfo --summary 2>/dev/null || run_as_user env -u DISPLAY -u WAYLAND_DISPLAY vulkaninfo --summary 2>/dev/null || true)"
     grep -qi "Intel" <<< "$vulkan_sum" || missing_3+=("Vulkan: нет Intel")
     grep -qi "NVIDIA" <<< "$vulkan_sum" || missing_3+=("Vulkan: нет NVIDIA")
 fi

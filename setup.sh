@@ -283,7 +283,7 @@ wait_nvidia_akmod() {
     sudo rm -f "/var/cache/akmods/nitro-build-${target_kver}.log" 2>/dev/null || true
     sleep 3
     local initial_busy=0 initial_built=0
-    pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1 && initial_busy=1
+    pgrep -f "(^|[[:space:]/])(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1 && initial_busy=1
     (rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver") && initial_built=1
 
     if [[ $initial_built -eq 0 && $initial_busy -eq 0 ]] && command -v akmods >/dev/null 2>&1; then
@@ -300,7 +300,7 @@ wait_nvidia_akmod() {
         elapsed=$(( ticks / 5 ))
         if (( ticks % 5 == 0 )); then
             busy=0; built=0
-            pgrep -f "(^|/)(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1 && busy=1
+            pgrep -f "(^|[[:space:]/])(akmods|akmodsbuild|kmodbuild|rpmbuild)([[:space:]]|$)" >/dev/null 2>&1 && busy=1
             (rpm -q --whatprovides "kmod-nvidia-${target_kver}" >/dev/null 2>&1 || has_nvidia_ko_for_kver "$target_kver") && built=1
             fail_logs="$(find_akmod_fail_log "$target_kver")"
 
@@ -1049,7 +1049,10 @@ step_3_damx() {
 
     echo -e "\n${YELLOW}[3/3] Распаковка, сборка и регистрация автопересборки...${NC}"
     mkdir -p "$work_damx"
-    tar -xJf "$local_archive" -C "$work_damx" 2>/dev/null || sudo tar -xJf "$local_archive" -C "$work_damx"
+    tar -xJf "$local_archive" -C "$work_damx" 2>/dev/null || {
+        sudo tar -xJf "$local_archive" -C "$work_damx"
+        sudo chown -R "$TARGET_USER:$(id -gn "$TARGET_USER")" "$work_damx"
+    }
 
     if command -v dkms >/dev/null 2>&1; then
         while IFS= read -r dkms_entry; do
