@@ -306,7 +306,7 @@ wait_nvidia_akmod() {
 
             if [[ $built -eq 1 && $busy -eq 1 ]]; then
                 phase="финализация  "
-            elif pgrep -f "(^|/)(cc1|gcc|clang|ld|make)([[:space:]]|$)" >/dev/null 2>&1; then
+            elif pgrep -f "(^|[[:space:]/])(cc1|gcc|clang|ld|make)([[:space:]]|$)" >/dev/null 2>&1; then
                 phase="компиляция   "
             elif [[ $busy -eq 1 ]]; then
                 phase="упаковка kmod"

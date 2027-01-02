@@ -323,11 +323,13 @@ else
 fi
 
 # 12. Блокировка iTCO_wdt и сохранность blacklist nouveau/nova_core во всех ядрах GRUB
+grubby_all_out="$(sudo grubby --info=ALL 2>/dev/null || true)"
+grubby_default_out="$(sudo grubby --info=DEFAULT 2>/dev/null || true)"
 if grep -qE '^[[:space:]]*blacklist[[:space:]]+iTCO_wdt([[:space:]]|$)' /etc/modprobe.d/watchdog.conf 2>/dev/null && \
    grep -qE '^[[:space:]]*install[[:space:]]+iTCO_wdt[[:space:]]+/bin/true([[:space:]]|$)' /etc/modprobe.d/watchdog.conf 2>/dev/null && \
    ! grep -q "^iTCO_wdt[[:space:]]" <<< "$LSMOD_OUT" && \
-   ! sudo grubby --info=ALL 2>/dev/null | grep "iTCO_wdt" >/dev/null && \
-   sudo grubby --info=DEFAULT 2>/dev/null | grep "modprobe.blacklist=nouveau" >/dev/null && \
+   [[ -n "$grubby_all_out" ]] && ! grep -q "iTCO_wdt" <<< "$grubby_all_out" && \
+   [[ -n "$grubby_default_out" ]] && grep -q "modprobe.blacklist=nouveau" <<< "$grubby_default_out" && \
    grep -qE '(^|[[:space:]])modprobe\.blacklist=[^[:space:]]*nouveau' /proc/cmdline 2>/dev/null; then
     ok "12. Таймер iTCO_wdt заблокирован (modprobe.d + выгружен), во всех ядрах GRUB чисто и blacklist nouveau цел"
 else
